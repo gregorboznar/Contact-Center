@@ -1,0 +1,6 @@
+@ContactCenter_HostAddress = http://localhost:5075
+
+GET {{ContactCenter_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
