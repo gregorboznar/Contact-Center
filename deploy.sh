@@ -25,7 +25,7 @@ unset NPM_CONFIG_WORKSPACES
 unset NPM_CONFIG_INCLUDE_WORKSPACE_ROOT
 echo "==> Node version: $(node -v)"
 echo "==> npm version: $(npm -v)"
-npm ci --workspaces=false --include-workspace-root=false
+npx -y npm@11.18.0 ci
 npm run build
 
 echo "==> Restarting contact-center service"
