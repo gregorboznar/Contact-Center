@@ -1,0 +1,17 @@
+[Unit]
+Description=Contact Center ASP.NET Core App
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/contact-center/publish
+ExecStart=/usr/bin/dotnet /var/www/contact-center/publish/ContactCenter.dll
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=ASPNETCORE_URLS=http://127.0.0.1:5000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
