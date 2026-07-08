@@ -20,7 +20,12 @@ dotnet publish ContactCenter/ContactCenter.csproj -c Release -o publish --no-res
 echo "==> Building frontend"
 cd frontend
 export VITE_API_BASE_URL=/api
-npm ci
+unset NPM_CONFIG_WORKSPACE
+unset NPM_CONFIG_WORKSPACES
+unset NPM_CONFIG_INCLUDE_WORKSPACE_ROOT
+echo "==> Node version: $(node -v)"
+echo "==> npm version: $(npm -v)"
+npm ci --workspaces=false --include-workspace-root=false
 npm run build
 
 echo "==> Restarting contact-center service"
