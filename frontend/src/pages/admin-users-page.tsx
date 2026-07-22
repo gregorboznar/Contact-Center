@@ -336,16 +336,7 @@ function AdminUsersPage() {
           </DialogHeader>
 
           <div className="mt-6 grid gap-4 md:grid-cols-2">
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="user-email">Email</Label>
-              <Input
-                id="user-email"
-                value={form.email}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, email: event.target.value }))
-                }
-              />
-            </div>
+          
 
             <div className="flex flex-col gap-2">
               <Label htmlFor="user-first-name">First name</Label>
@@ -365,6 +356,16 @@ function AdminUsersPage() {
                 value={form.lastName}
                 onChange={(event) =>
                   setForm((current) => ({ ...current, lastName: event.target.value }))
+                }
+              />
+            </div>
+              <div className="flex flex-col gap-2">
+              <Label htmlFor="user-email">Email</Label>
+              <Input
+                id="user-email"
+                value={form.email}
+                onChange={(event) =>
+                  setForm((current) => ({ ...current, email: event.target.value }))
                 }
               />
             </div>

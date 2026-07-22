@@ -23,7 +23,12 @@ public class AdminUsersController(
     [HttpGet]
     public async Task<ActionResult<IReadOnlyList<AdminUserDto>>> GetUsers()
     {
-        var users = await ProjectUsers().OrderBy(user => user.CreatedAt).ToListAsync();
+        var userQuery = dbContext.Users
+            .AsNoTracking()
+            .OrderBy(user => user.CreatedAt);
+
+        var users = await ProjectUsers(userQuery).ToListAsync();
+
         return Ok(users);
     }
 
@@ -181,8 +186,8 @@ public class AdminUsersController(
         return Ok(updatedUser);
     }
 
-    private IQueryable<AdminUserDto> ProjectUsers() =>
-        from user in dbContext.Users.AsNoTracking()
+    private IQueryable<AdminUserDto> ProjectUsers(IQueryable<User> users) =>
+        from user in users
         join userRole in dbContext.UserRoles.AsNoTracking() on user.Id equals userRole.UserId into userRoles
         select new AdminUserDto(
             user.Id,
@@ -193,6 +198,8 @@ public class AdminUsersController(
             user.CreatedAt,
             userRoles.Any(role => dbContext.Roles.Any(dbRole => dbRole.Id == role.RoleId && dbRole.Name == AdminRoleName))
         );
+    private IQueryable<AdminUserDto> ProjectUsers() =>
+    ProjectUsers(dbContext.Users.AsNoTracking());
 
     private async Task<ActionResult?> UpdateAdminRoleAsync(User user, bool isCurrentlyAdmin, bool shouldBeAdmin)
     {
