@@ -46,9 +46,9 @@ const navigation: NavSection[] = [
     label: "General",
     items: [
       { end: true, href: "/admin", icon: LayoutDashboardIcon, label: "Dashboard" },
-      { href: "/admin/tasks", icon: ClipboardListIcon, label: "Tasks" },
+    /*   { href: "/admin/tasks", icon: ClipboardListIcon, label: "Tasks" },
       { href: "/admin/apps", icon: BlocksIcon, label: "Apps" },
-      { badge: 3, href: "/admin/chats", icon: MessageSquareMoreIcon, label: "Chats" },
+      { badge: 3, href: "/admin/chats", icon: MessageSquareMoreIcon, label: "Chats" }, */
       { href: "/admin/users", icon: ShieldCheckIcon, label: "Users" },
     ],
   },

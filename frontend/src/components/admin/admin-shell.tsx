@@ -11,9 +11,6 @@ import { useAuth } from "@/providers/auth-provider"
 
 const routes = [
   { end: true, href: "/admin", label: "Dashboard" },
-  { href: "/admin/tasks", label: "Tasks" },
-  { href: "/admin/apps", label: "Apps" },
-  { href: "/admin/chats", label: "Chats" },
   { href: "/admin/users", label: "Users" },
   { href: "/admin/settings", label: "Settings" },
 ]
