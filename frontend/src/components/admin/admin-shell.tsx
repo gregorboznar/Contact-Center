@@ -13,6 +13,7 @@ const routes = [
   { end: true, href: "/admin", label: "Dashboard" },
   { href: "/admin/users", label: "Users" },
   { href: "/admin/settings", label: "Settings" },
+  { href: "/admin/call", label: "Call" },
 ]
 
 function findCurrentRoute(pathname: string) {

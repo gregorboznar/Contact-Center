@@ -3,6 +3,8 @@ import {
   ClipboardListIcon,
   LayoutDashboardIcon,
   MessageSquareMoreIcon,
+  PhoneIcon,
+  
   SettingsIcon,
   ShieldCheckIcon,
   type LucideIcon,
@@ -50,6 +52,7 @@ const navigation: NavSection[] = [
       { href: "/admin/apps", icon: BlocksIcon, label: "Apps" },
       { badge: 3, href: "/admin/chats", icon: MessageSquareMoreIcon, label: "Chats" }, */
       { href: "/admin/users", icon: ShieldCheckIcon, label: "Users" },
+      { href: "/admin/call", icon: PhoneIcon, label: "Call" },
     ],
   },
   {
@@ -75,10 +78,10 @@ function SidebarNav({ onItemClick }: SidebarNavProps) {
   return (
      <Sidebar collapsible="icon">
       <SidebarHeader>
-        <div className="flex h-12 items-center gap-2 px-2">
-          <div className="flex size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-            <ShieldCheckIcon className="size-5" />
-          </div>
+        <div className="flex h-12 items-center gap-2 px-2 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0">
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
+          <ShieldCheckIcon className="size-5" />
+        </div>
 
           <div className="min-w-0 group-data-[collapsible=icon]:hidden">
             <p className="truncate text-base font-semibold leading-none text-foreground">

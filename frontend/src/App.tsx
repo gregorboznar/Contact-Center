@@ -7,6 +7,7 @@ import { LandingPage } from "@/pages/landing-page"
 import { LoginPage } from "@/pages/login-page"
 import { AuthProvider } from "@/providers/auth-provider"
 import { ProtectedRoute } from "@/routes/protected-route"
+import { AdminCallPage } from "@/pages/admin-call-page"
 
 function App() {
   return (
@@ -21,6 +22,7 @@ function App() {
        
             <Route path="users" element={<AdminUsersPage />} />
           
+            <Route path="call" element={<AdminCallPage />} />
           </Route>
         </Route>
 
