@@ -13,6 +13,9 @@ using System.Text;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptions.SectionName));
+builder.Services.Configure<PbxOptions>(
+    builder.Configuration.GetSection("Pbx")
+);
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
@@ -34,6 +37,8 @@ builder.Services
     .AddDefaultTokenProviders();
 
 builder.Services.AddScoped<IJwtTokenService, JwtTokenService>();
+builder.Services.AddScoped<IAsteriskAmiService, AsteriskAmiService>();
+
 
 builder.Services
     .AddAuthentication(options =>
