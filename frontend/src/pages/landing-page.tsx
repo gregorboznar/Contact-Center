@@ -1,8 +1,7 @@
-import { ArrowRightIcon, ShieldCheckIcon, UsersIcon } from "lucide-react"
+import { ArrowRightIcon } from "lucide-react"
 import { Link } from "react-router-dom"
 
 import { buttonVariants } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { cn } from "@/lib/utils"
 import { useAuth } from "@/providers/auth-provider"
 

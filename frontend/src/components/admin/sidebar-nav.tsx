@@ -1,10 +1,6 @@
 import {
-  BlocksIcon,
-  ClipboardListIcon,
   LayoutDashboardIcon,
-  MessageSquareMoreIcon,
   PhoneIcon,
-  
   SettingsIcon,
   ShieldCheckIcon,
   type LucideIcon,

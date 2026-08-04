@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { useState, type FormEvent } from "react";
 
 type CallStatus = "Queued" | "Calling" | "Connected" | "Completed" | "Failed";
 
@@ -76,7 +76,7 @@ function AdminCallPage() {
         throw new Error("Could not start the call.");
       }
 
-      const data = await response.json();
+      await response.json();
 
       await new Promise((resolve) => setTimeout(resolve, 600));
 
