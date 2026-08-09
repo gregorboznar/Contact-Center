@@ -1,12 +1,21 @@
 import { SearchIcon } from "lucide-react"
 import { useMemo, useState } from "react"
-import { Outlet, useLocation } from "react-router-dom"
+import { Link, Outlet, useLocation } from "react-router-dom"
 
 import { SidebarNav } from "@/components/admin/sidebar-nav"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { SidebarInset,SidebarProvider,SidebarTrigger,} from "@/components/ui/sidebar"
+import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { useAuth } from "@/providers/auth-provider"
 
 const routes = [
@@ -36,13 +45,14 @@ function getInitials(firstName?: string, lastName?: string, email?: string | nul
 
 function AdminShell() {
   const location = useLocation()
-  const { user } = useAuth()
+  const { logout, user } = useAuth()
   const [searchValue, setSearchValue] = useState("")
 
   const currentRoute = useMemo(() => findCurrentRoute(location.pathname), [location.pathname])
+  const displayName = [user?.firstName, user?.lastName].filter(Boolean).join(" ") || user?.email
 
   return (
-     <SidebarProvider>
+    <SidebarProvider>
       <SidebarNav />
 
       <SidebarInset>
@@ -70,27 +80,55 @@ function AdminShell() {
                     value={searchValue}
                     onChange={(event) => setSearchValue(event.target.value)}
                   />
-
-                  <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded-md border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                    K
-                  </span>
                 </div>
 
                 <ThemeToggle />
 
-                <Avatar>
-                  <AvatarFallback>
-                    {getInitials(user?.firstName, user?.lastName ?? undefined, user?.email)}
-                  </AvatarFallback>
-                </Avatar>
+                <DropdownMenu>
+                  <DropdownMenuTrigger className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/30">
+                    <Avatar className="cursor-pointer">
+                      <AvatarFallback>
+                        {getInitials(user?.firstName, user?.lastName ?? undefined, user?.email)}
+                      </AvatarFallback>
+                    </Avatar>
+                  </DropdownMenuTrigger>
+
+                  <DropdownMenuContent align="end" className="w-56">
+                    <DropdownMenuGroup>
+                      <DropdownMenuLabel className="font-normal">
+                        <div className="flex flex-col gap-1">
+                          <p className="text-sm font-medium text-foreground">{displayName}</p>
+                          <p className="text-xs text-muted-foreground">{user?.email}</p>
+                        </div>
+                      </DropdownMenuLabel>
+                    </DropdownMenuGroup>
+
+                    <DropdownMenuSeparator />
+
+                    <DropdownMenuGroup>
+                      <DropdownMenuItem render={<Link to="/admin/settings" />}>
+                        Profile
+                       
+                      </DropdownMenuItem>
+                   {/*    <DropdownMenuItem>
+                        Billing
+                      
+                      </DropdownMenuItem>
+                      <DropdownMenuItem render={<Link to="/admin/settings" />}>
+                        Settings
+                       
+                      </DropdownMenuItem> */}
+                    </DropdownMenuGroup>
+
+                    <DropdownMenuSeparator />
+
+                    <DropdownMenuItem variant="destructive" onClick={() => void logout()}>
+                      Sign out
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             </div>
-
-           {/*  <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <span>Admin</span>
-              <span>/</span>
-              <span className="font-medium text-foreground">{currentRoute.label}</span>
-            </div> */}
           </div>
         </header>
 

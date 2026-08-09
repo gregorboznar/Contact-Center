@@ -25,7 +25,7 @@ function LoginPage() {
   )
 
   if (isAuthenticated) {
-    return <Navigate replace to="/admin" />
+    return <Navigate replace to={redirectTo} />
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {

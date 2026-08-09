@@ -7,16 +7,16 @@ interface ProtectedRouteProps {
 }
 
 function ProtectedRoute({ requireAdmin = false }: ProtectedRouteProps) {
-  const { accessToken, user } = useAuth()
+  const { accessToken, isBootstrapping, user } = useAuth()
   const location = useLocation()
 
- /*  if (isBootstrapping) {
+  if (isBootstrapping) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground">
         Restoring your session...
       </div>
     )
-  } */
+  }
 
   if (!accessToken || !user) {
     return <Navigate to="/login" replace state={{ from: location }} />

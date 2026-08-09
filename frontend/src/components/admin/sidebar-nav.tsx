@@ -7,8 +7,7 @@ import {
 } from "lucide-react"
 import { NavLink, useLocation } from "react-router-dom"
 
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { Button } from "@/components/ui/button"
+
 import {
   Sidebar,
   SidebarContent,
@@ -124,30 +123,7 @@ function SidebarNav({ onItemClick }: SidebarNavProps) {
       </SidebarContent>
 
       <SidebarFooter>
-        <div className="rounded-xl border bg-background p-3 group-data-[collapsible=icon]:border-0 group-data-[collapsible=icon]:p-0">
-          <div className="flex items-center gap-3">
-            <Avatar>
-              <AvatarFallback>
-                {getInitials(user?.firstName, user?.lastName ?? undefined, user?.email)}
-              </AvatarFallback>
-            </Avatar>
-
-            <div className="min-w-0 group-data-[collapsible=icon]:hidden">
-              <p className="truncate text-sm font-medium text-foreground">
-                {user?.firstName} {user?.lastName}
-              </p>
-              <p className="truncate text-xs text-muted-foreground">{user?.email}</p>
-            </div>
-          </div>
-
-          <Button
-            className="mt-3 w-full group-data-[collapsible=icon]:hidden"
-            variant="outline"
-            onClick={() => void logout()}
-          >
-            Sign out
-          </Button>
-        </div>
+      
       </SidebarFooter>
     </Sidebar>
   )
