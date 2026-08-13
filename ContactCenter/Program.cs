@@ -16,6 +16,9 @@ builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection(JwtOptio
 builder.Services.Configure<PbxOptions>(
     builder.Configuration.GetSection("Pbx")
 );
+builder.Services.Configure<YeastarOptions>(
+    builder.Configuration.GetSection(YeastarOptions.SectionName)
+);
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
@@ -38,6 +41,22 @@ builder.Services
 
 builder.Services.AddScoped<IJwtTokenService, JwtTokenService>();
 builder.Services.AddScoped<IAsteriskAmiService, AsteriskAmiService>();
+builder.Services.AddSingleton<YeastarSmsListenerService>();
+builder.Services.AddSingleton<IYeastarSmsCommandSender>(serviceProvider =>
+    serviceProvider.GetRequiredService<YeastarSmsListenerService>());
+builder.Services.AddHostedService(serviceProvider =>
+    serviceProvider.GetRequiredService<YeastarSmsListenerService>());
+builder.Services.AddHostedService<SmsSendQueueWorker>();
+builder.Services
+    .AddHttpClient<IYeastarSmsService, YeastarSmsService>(client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(10);
+    });
+
+builder.Logging.AddFilter(
+    "System.Net.Http.HttpClient",
+    LogLevel.Warning
+);
 
 
 builder.Services

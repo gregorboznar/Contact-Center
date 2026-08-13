@@ -11,6 +11,7 @@ import { createPortal } from "react-dom"
 import { cn } from "@/lib/utils"
 
 interface DialogContextValue {
+  dismissible?: boolean
   open: boolean
   onOpenChange?: (open: boolean) => void
 }
@@ -29,11 +30,12 @@ function useDialog() {
 
 function Dialog({
   children,
+  dismissible = true,
   onOpenChange,
   open,
 }: PropsWithChildren<DialogContextValue>) {
   return (
-    <DialogContext.Provider value={{ open, onOpenChange }}>
+    <DialogContext.Provider value={{ dismissible, open, onOpenChange }}>
       {children}
     </DialogContext.Provider>
   )
@@ -49,7 +51,7 @@ function DialogOverlay({ className, ...props }: HTMLAttributes<HTMLDivElement>) 
 }
 
 function DialogContent({ children, className, ...props }: HTMLAttributes<HTMLDivElement>) {
-  const { onOpenChange, open } = useDialog()
+  const { dismissible, onOpenChange, open } = useDialog()
 
   useEffect(() => {
     if (!open) {
@@ -57,14 +59,14 @@ function DialogContent({ children, className, ...props }: HTMLAttributes<HTMLDiv
     }
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (dismissible && event.key === "Escape") {
         onOpenChange?.(false)
       }
     }
 
     document.addEventListener("keydown", handleKeyDown)
     return () => document.removeEventListener("keydown", handleKeyDown)
-  }, [onOpenChange, open])
+  }, [dismissible, onOpenChange, open])
 
   if (!open) {
     return null
@@ -72,7 +74,7 @@ function DialogContent({ children, className, ...props }: HTMLAttributes<HTMLDiv
 
   return createPortal(
     <>
-      <DialogOverlay onClick={() => onOpenChange?.(false)} />
+      <DialogOverlay onClick={() => dismissible && onOpenChange?.(false)} />
       <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
         <div
           className={cn(
@@ -82,14 +84,16 @@ function DialogContent({ children, className, ...props }: HTMLAttributes<HTMLDiv
           {...props}
         >
           {children}
-          <button
-            aria-label="Close dialog"
-            className="absolute right-4 top-4 inline-flex size-9 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-            type="button"
-            onClick={() => onOpenChange?.(false)}
-          >
-            <XIcon className="size-4" />
-          </button>
+          {dismissible ? (
+            <button
+              aria-label="Close dialog"
+              className="absolute right-4 top-4 inline-flex size-9 items-center justify-center rounded-md border border-transparent text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              type="button"
+              onClick={() => onOpenChange?.(false)}
+            >
+              <XIcon className="size-4" />
+            </button>
+          ) : null}
         </div>
       </div>
     </>,

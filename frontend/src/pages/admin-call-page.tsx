@@ -27,19 +27,36 @@ function formatDateTime(value?: string | null) {
   return Number.isNaN(date.getTime()) ? "—" : dateTimeFormatter.format(date)
 }
 
+function formatDuration(totalSeconds?: number | null) {
+  if (totalSeconds == null) {
+    return "—"
+  }
+
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+  return [hours, minutes, seconds]
+    .map((value) => value.toString().padStart(2, "0"))
+    .join(":")
+}
+
 function getStatusClasses(status: string) {
   switch (status) {
-    case "InCall":
+    case "Connected":
       return "border-emerald-200 bg-emerald-50 text-emerald-700"
-    case "Ended":
+    case "OnHold":
+      return "border-amber-200 bg-amber-50 text-amber-700"
     case "Completed":
       return "border-blue-200 bg-blue-50 text-blue-700"
     case "Calling":
     case "Ringing":
-    case "RingingAgent":
       return "border-amber-200 bg-amber-50 text-amber-700"
     case "Failed":
       return "border-red-200 bg-red-50 text-red-700"
+    case "Missed":
+    case "Declined":
+    case "Busy":
+      return "border-orange-200 bg-orange-50 text-orange-700"
     default:
       return "border-border bg-muted text-muted-foreground"
   }
@@ -86,9 +103,7 @@ function AdminCallPage() {
           <Card className="overflow-hidden">
             <CardHeader className="border-b">
               <CardTitle>Recent calls</CardTitle>
-              <CardDescription>
-                The latest outbound calls placed by authenticated agents.
-              </CardDescription>
+             
             </CardHeader>
 
             <CardContent className="p-0">
@@ -112,6 +127,9 @@ function AdminCallPage() {
                         Extension
                       </th>
                       <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        Direction
+                      </th>
+                      <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                         Status
                       </th>
                       <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -120,6 +138,12 @@ function AdminCallPage() {
                       <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                         Ended
                       </th>
+                      <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        Talk time
+                      </th>
+                      <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        Disposition
+                      </th>
                     </tr>
                   </thead>
 
@@ -127,7 +151,7 @@ function AdminCallPage() {
                     {isLoading ? (
                       <tr>
                         <td
-                          colSpan={5}
+                          colSpan={8}
                           className="px-6 py-12 text-center text-sm text-muted-foreground"
                         >
                           Loading call history...
@@ -136,7 +160,7 @@ function AdminCallPage() {
                     ) : calls.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={5}
+                          colSpan={8}
                           className="px-6 py-12 text-center text-sm text-muted-foreground"
                         >
                           No calls have been placed yet.
@@ -150,6 +174,9 @@ function AdminCallPage() {
                           </td>
                           <td className="whitespace-nowrap px-6 py-4 text-sm text-muted-foreground">
                             {call.agentExtension}
+                          </td>
+                          <td className="whitespace-nowrap px-6 py-4 text-sm text-muted-foreground">
+                            {call.direction}
                           </td>
                           <td className="px-6 py-4">
                             <Badge className={getStatusClasses(call.status)}>
@@ -166,6 +193,12 @@ function AdminCallPage() {
                           </td>
                           <td className="whitespace-nowrap px-6 py-4 text-sm text-muted-foreground">
                             {formatDateTime(call.endedAt)}
+                          </td>
+                          <td className="whitespace-nowrap px-6 py-4 font-mono text-sm text-muted-foreground">
+                            {formatDuration(call.talkDurationSeconds)}
+                          </td>
+                          <td className="whitespace-nowrap px-6 py-4 text-sm text-muted-foreground">
+                            {call.disposition ?? "—"}
                           </td>
                         </tr>
                       ))

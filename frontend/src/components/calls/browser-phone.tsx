@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { MicIcon, MicOffIcon, PhoneIcon, PhoneOffIcon } from "lucide-react"
+import { PhoneIcon } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -30,17 +30,20 @@ function registrationBadgeClasses(status: string) {
 
 function callBadgeClasses(status: string) {
   switch (status) {
-    case "InCall":
+    case "Connected":
+    case "OnHold":
       return "border-emerald-200 bg-emerald-50 text-emerald-700"
-    case "Incoming":
-      return "border-violet-200 bg-violet-50 text-violet-700"
     case "Calling":
     case "Ringing":
       return "border-amber-200 bg-amber-50 text-amber-700"
     case "Failed":
       return "border-red-200 bg-red-50 text-red-700"
-    case "Ended":
+    case "Completed":
       return "border-blue-200 bg-blue-50 text-blue-700"
+    case "Missed":
+    case "Declined":
+    case "Busy":
+      return "border-orange-200 bg-orange-50 text-orange-700"
     default:
       return "border-border bg-muted text-muted-foreground"
   }
@@ -54,14 +57,11 @@ function BrowserPhone() {
     disconnect,
     error,
     hasUa,
-    hangup,
     isCallActive,
-    isMuted,
     isStarting,
     loggingWarning,
     registrationStatus,
     startCall,
-    toggleMute,
   } = useBrowserPhone()
 
   const asteriskDialString = useMemo(
@@ -104,7 +104,7 @@ function BrowserPhone() {
             type="button"
             variant="outline"
             onClick={disconnect}
-            disabled={!hasUa}
+            disabled={!hasUa || isCallActive}
           >
             Disconnect
           </Button>
@@ -152,7 +152,7 @@ function BrowserPhone() {
           </div>
         ) : null}
 
-        <div className="grid gap-2 sm:grid-cols-3">
+        <div>
           <Button
             type="button"
             onClick={() => void startCall(phoneNumber)}
@@ -166,29 +166,6 @@ function BrowserPhone() {
             {isStarting ? "Starting..." : "Call"}
           </Button>
 
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={hangup}
-            disabled={!isCallActive || callStatus === "Incoming" || isStarting}
-          >
-            <PhoneOffIcon data-icon="inline-start" />
-            Hangup
-          </Button>
-
-          <Button
-            type="button"
-            variant="outline"
-            onClick={toggleMute}
-            disabled={callStatus !== "InCall"}
-          >
-            {isMuted ? (
-              <MicIcon data-icon="inline-start" />
-            ) : (
-              <MicOffIcon data-icon="inline-start" />
-            )}
-            {isMuted ? "Unmute" : "Mute"}
-          </Button>
         </div>
       </CardContent>
     </Card>

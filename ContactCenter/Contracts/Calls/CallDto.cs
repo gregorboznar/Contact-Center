@@ -10,5 +10,10 @@ public sealed record CallDto(
     string? ErrorMessage,
     DateTime CreatedAt,
     DateTime? StartedAt,
-    DateTime? EndedAt
+    DateTime? RingingAt,
+    DateTime? AnsweredAt,
+    DateTime? EndedAt,
+    string? Notes,
+    string? Disposition,
+    long? TalkDurationSeconds
 );

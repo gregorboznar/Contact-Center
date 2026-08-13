@@ -15,16 +15,42 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
 {
     private const string BrowserExtension = "2001";
     private const string OutboundDirection = "Outbound";
+    private const string InboundDirection = "Inbound";
     private const string DialPrefix = "9";
     private const int MaximumErrorMessageLength = 2000;
+    private const int MaximumNotesLength = 4000;
+    private const int MaximumPhoneNumberLength = 50;
 
     private static readonly IReadOnlyDictionary<string, string> CanonicalStatuses =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
+            ["Pending"] = "Pending",
+            ["Calling"] = "Calling",
             ["Ringing"] = "Ringing",
-            ["InCall"] = "InCall",
-            ["Ended"] = "Ended",
-            ["Failed"] = "Failed"
+            ["Connected"] = "Connected",
+            ["OnHold"] = "OnHold",
+            ["Completed"] = "Completed",
+            ["Missed"] = "Missed",
+            ["Declined"] = "Declined",
+            ["Busy"] = "Busy",
+            ["Failed"] = "Failed",
+            ["InCall"] = "Connected",
+            ["Ended"] = "Completed"
+        };
+
+    private static readonly IReadOnlyDictionary<string, string> CanonicalDispositions =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Resolved"] = "Resolved",
+            ["Follow up required"] = "Follow up required",
+            ["Callback requested"] = "Callback requested",
+            ["Interested"] = "Interested",
+            ["Not interested"] = "Not interested",
+            ["Wrong number"] = "Wrong number",
+            ["No answer"] = "No answer",
+            ["Busy"] = "Busy",
+            ["Voicemail"] = "Voicemail",
+            ["Transferred"] = "Transferred"
         };
 
     [HttpGet]
@@ -35,21 +61,9 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
             .AsNoTracking()
             .OrderByDescending(call => call.CreatedAt)
             .Take(100)
-            .Select(call => new CallDto(
-                call.Id,
-                call.AgentExtension,
-                call.PhoneNumber,
-                call.DialedNumber,
-                call.Direction,
-                call.Status,
-                call.ErrorMessage,
-                call.CreatedAt,
-                call.StartedAt,
-                call.EndedAt
-            ))
             .ToListAsync(cancellationToken);
 
-        return Ok(calls);
+        return Ok(calls.Select(ToDto).ToList());
     }
 
     [HttpPost("start-log")]
@@ -61,8 +75,7 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
         {
             ModelState.AddModelError(
                 nameof(request.PhoneNumber),
-                "Enter a nine-digit Slovenian national mobile number beginning with 0."
-            );
+                "Enter a nine-digit Slovenian national mobile number beginning with 0.");
 
             return ValidationProblem(ModelState);
         }
@@ -85,6 +98,42 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
         return Created("/api/calls", ToDto(call));
     }
 
+    [HttpPost("incoming-log")]
+    public async Task<ActionResult<CallDto>> StartIncomingLog(
+        StartIncomingCallLogRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var phoneNumber = request.PhoneNumber?.Trim() ?? string.Empty;
+
+        if (phoneNumber.Length == 0 ||
+            phoneNumber.Length > MaximumPhoneNumberLength ||
+            phoneNumber.IndexOfAny(['\r', '\n']) >= 0)
+        {
+            ModelState.AddModelError(
+                nameof(request.PhoneNumber),
+                $"PhoneNumber is required and cannot exceed {MaximumPhoneNumberLength} characters.");
+            return ValidationProblem(ModelState);
+        }
+
+        var now = DateTime.UtcNow;
+        var call = new Call
+        {
+            AgentExtension = BrowserExtension,
+            PhoneNumber = phoneNumber,
+            DialedNumber = BrowserExtension,
+            Direction = InboundDirection,
+            Status = "Ringing",
+            CreatedAt = now,
+            StartedAt = now,
+            RingingAt = now
+        };
+
+        dbContext.Calls.Add(call);
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        return Created("/api/calls", ToDto(call));
+    }
+
     [HttpPost("{id:guid}/status")]
     public async Task<ActionResult<CallDto>> UpdateStatus(
         Guid id,
@@ -96,9 +145,7 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
         {
             ModelState.AddModelError(
                 nameof(request.Status),
-                "Status must be Ringing, InCall, Ended, or Failed."
-            );
-
+                "Status must be Pending, Calling, Ringing, Connected, OnHold, Completed, Missed, Declined, Busy, or Failed.");
             return ValidationProblem(ModelState);
         }
 
@@ -130,11 +177,22 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
             });
         }
 
+        var now = DateTime.UtcNow;
         call.Status = nextStatus;
 
-        if (nextStatus is "Ended" or "Failed")
+        if (nextStatus == "Ringing")
         {
-            call.EndedAt = DateTime.UtcNow;
+            call.RingingAt ??= now;
+        }
+
+        if (nextStatus == "Connected")
+        {
+            call.AnsweredAt ??= now;
+        }
+
+        if (IsTerminalStatus(nextStatus))
+        {
+            call.EndedAt ??= now;
         }
 
         call.ErrorMessage = nextStatus == "Failed"
@@ -142,7 +200,79 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
             : null;
 
         await dbContext.SaveChangesAsync(cancellationToken);
+        return Ok(ToDto(call));
+    }
 
+    [HttpPost("{id:guid}/wrap-up")]
+    public async Task<ActionResult<CallDto>> SaveWrapUp(
+        Guid id,
+        SaveCallWrapUpRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        string? disposition = null;
+
+        if (string.IsNullOrWhiteSpace(request.Disposition) ||
+            !CanonicalDispositions.TryGetValue(
+                request.Disposition.Trim(),
+                out disposition))
+        {
+            ModelState.AddModelError(
+                nameof(request.Disposition),
+                "Select a valid call disposition.");
+        }
+
+        var notes = string.IsNullOrWhiteSpace(request.Notes)
+            ? null
+            : request.Notes.Trim();
+
+        if (notes?.Length > MaximumNotesLength)
+        {
+            ModelState.AddModelError(
+                nameof(request.Notes),
+                $"Notes cannot exceed {MaximumNotesLength} characters.");
+        }
+
+        if (!ModelState.IsValid)
+        {
+            return ValidationProblem(ModelState);
+        }
+
+        var call = await dbContext.Calls
+            .SingleOrDefaultAsync(call => call.Id == id, cancellationToken);
+
+        if (call is null)
+        {
+            return NotFound(new ProblemDetails
+            {
+                Title = "Call not found",
+                Detail = "The requested call log does not exist.",
+                Status = StatusCodes.Status404NotFound
+            });
+        }
+
+        if (call.AnsweredAt is null ||
+            call.Status is not ("Connected" or "OnHold" or "Completed" or "Failed"))
+        {
+            return Conflict(new ProblemDetails
+            {
+                Title = "Call cannot be wrapped up",
+                Detail = "Only a call that was connected can be wrapped up.",
+                Status = StatusCodes.Status409Conflict
+            });
+        }
+
+        var now = DateTime.UtcNow;
+
+        if (call.Status is "Connected" or "OnHold")
+        {
+            call.Status = "Completed";
+        }
+
+        call.EndedAt ??= now;
+        call.Disposition = disposition!;
+        call.Notes = notes;
+
+        await dbContext.SaveChangesAsync(cancellationToken);
         return Ok(ToDto(call));
     }
 
@@ -180,11 +310,18 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
     private static bool IsAllowedTransition(string currentStatus, string nextStatus) =>
         currentStatus switch
         {
-            "Calling" => nextStatus is "Ringing" or "InCall" or "Ended" or "Failed",
-            "Ringing" => nextStatus is "InCall" or "Ended" or "Failed",
-            "InCall" => nextStatus == "Ended",
+            "Pending" => nextStatus is "Calling" or "Ringing" or "Failed",
+            "Calling" => nextStatus is "Ringing" or "Connected" or "Completed" or
+                "Declined" or "Busy" or "Failed",
+            "Ringing" => nextStatus is "Connected" or "Completed" or "Missed" or
+                "Declined" or "Busy" or "Failed",
+            "Connected" => nextStatus is "OnHold" or "Completed" or "Failed",
+            "OnHold" => nextStatus is "Connected" or "Completed" or "Failed",
             _ => false
         };
+
+    private static bool IsTerminalStatus(string status) =>
+        status is "Completed" or "Missed" or "Declined" or "Busy" or "Failed";
 
     private static string? TruncateErrorMessage(string? errorMessage)
     {
@@ -199,8 +336,18 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
             : trimmed[..MaximumErrorMessageLength];
     }
 
-    private static CallDto ToDto(Call call) =>
-        new(
+    private static CallDto ToDto(Call call)
+    {
+        long? talkDurationSeconds = null;
+
+        if (call.AnsweredAt is not null && call.EndedAt is not null)
+        {
+            talkDurationSeconds = Math.Max(
+                0,
+                (long)(call.EndedAt.Value - call.AnsweredAt.Value).TotalSeconds);
+        }
+
+        return new CallDto(
             call.Id,
             call.AgentExtension,
             call.PhoneNumber,
@@ -210,6 +357,11 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
             call.ErrorMessage,
             call.CreatedAt,
             call.StartedAt,
-            call.EndedAt
-        );
+            call.RingingAt,
+            call.AnsweredAt,
+            call.EndedAt,
+            call.Notes,
+            call.Disposition,
+            talkDurationSeconds);
+    }
 }

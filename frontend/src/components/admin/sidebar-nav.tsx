@@ -1,12 +1,12 @@
 import {
   LayoutDashboardIcon,
+  MessageSquareIcon,
   PhoneIcon,
   SettingsIcon,
   ShieldCheckIcon,
   type LucideIcon,
 } from "lucide-react"
 import { NavLink, useLocation } from "react-router-dom"
-
 
 import {
   Sidebar,
@@ -21,7 +21,6 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@/components/ui/sidebar"
-import { useAuth } from "@/providers/auth-provider"
 
 interface SidebarNavProps {
   onItemClick?: () => void
@@ -48,6 +47,7 @@ const navigation: NavSection[] = [
       { badge: 3, href: "/admin/chats", icon: MessageSquareMoreIcon, label: "Chats" }, */
       { href: "/admin/users", icon: ShieldCheckIcon, label: "Users" },
       { href: "/admin/call", icon: PhoneIcon, label: "Call" },
+      { href: "/admin/sms", icon: MessageSquareIcon, label: "SMS" },
     ],
   },
   {
@@ -56,19 +56,8 @@ const navigation: NavSection[] = [
   },
 ]
 
-function getInitials(firstName?: string, lastName?: string, email?: string | null) {
-  const initials = `${firstName?.[0] ?? ""}${lastName?.[0] ?? ""}`.trim().toUpperCase()
-
-  if (initials) {
-    return initials
-  }
-
-  return email?.slice(0, 2).toUpperCase() ?? "CC"
-}
-
 function SidebarNav({ onItemClick }: SidebarNavProps) {
   const location = useLocation()
-  const { logout, user } = useAuth()
 
   return (
      <Sidebar collapsible="icon">

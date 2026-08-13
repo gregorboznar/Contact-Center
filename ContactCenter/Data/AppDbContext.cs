@@ -12,6 +12,10 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<Call> Calls => Set<Call>();
 
+    public DbSet<SmsMessage> SmsMessages => Set<SmsMessage>();
+
+    public DbSet<InboundSmsMessage> InboundSmsMessages => Set<InboundSmsMessage>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
@@ -75,6 +79,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(call => call.ErrorMessage)
                 .HasColumnType("text");
 
+            entity.Property(call => call.Notes)
+                .HasColumnType("text");
+
+            entity.Property(call => call.Disposition)
+                .HasMaxLength(50);
+
             entity.Property(call => call.CreatedAt)
                 .HasDefaultValueSql("NOW()");
 
@@ -83,6 +93,101 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.HasIndex(call => call.CreatedAt);
 
             entity.HasIndex(call => call.AgentExtension);
+        });
+
+        builder.Entity<SmsMessage>(entity =>
+        {
+            entity.ToTable("SmsMessages");
+
+            entity.HasKey(sms => sms.Id);
+
+            entity.Property(sms => sms.PhoneNumber)
+                .HasMaxLength(20)
+                .IsRequired();
+
+            entity.Property(sms => sms.Message)
+                .HasMaxLength(300)
+                .IsRequired();
+
+            entity.Property(sms => sms.Status)
+                .HasMaxLength(20)
+                .HasDefaultValue("Pending")
+                .IsRequired();
+
+            entity.Property(sms => sms.ProviderMessageId)
+                .HasMaxLength(100);
+
+            entity.Property(sms => sms.ProviderResponse)
+                .HasColumnType("text");
+
+            entity.Property(sms => sms.ErrorMessage)
+                .HasColumnType("text");
+
+            entity.Property(sms => sms.CreatedAt)
+                .HasDefaultValueSql("NOW()");
+
+            entity.Property(sms => sms.GsmPort)
+                .HasDefaultValue(1);
+
+            entity.HasIndex(sms => sms.ProviderMessageId)
+                .IsUnique()
+                .HasFilter("\"ProviderMessageId\" IS NOT NULL");
+
+            entity.HasIndex(sms => sms.Status);
+
+            entity.HasIndex(sms => sms.CreatedAt);
+
+            entity.HasIndex(sms => new { sms.Status, sms.CreatedAt });
+
+            entity.HasIndex(sms => new { sms.Status, sms.SentToGatewayAt });
+        });
+
+        builder.Entity<InboundSmsMessage>(entity =>
+        {
+            entity.ToTable("InboundSmsMessages");
+
+            entity.HasKey(sms => sms.Id);
+
+            entity.Property(sms => sms.ExternalMessageId)
+                .HasMaxLength(100)
+                .IsRequired();
+
+            entity.Property(sms => sms.Sender)
+                .HasMaxLength(50)
+                .IsRequired();
+
+            entity.Property(sms => sms.Content)
+                .HasColumnType("text")
+                .IsRequired();
+
+            entity.Property(sms => sms.RawContent)
+                .HasColumnType("text");
+
+            entity.Property(sms => sms.SmsCenter)
+                .HasMaxLength(100);
+
+            entity.Property(sms => sms.RawProviderEvent)
+                .HasColumnType("text")
+                .IsRequired();
+
+            entity.Property(sms => sms.CreatedAt)
+                .HasDefaultValueSql("NOW()");
+
+            entity.Property(sms => sms.IsRead)
+                .HasDefaultValue(false);
+
+            entity.HasIndex(sms => sms.ReceivedAt);
+
+            entity.HasIndex(sms => sms.IsRead);
+
+            entity.HasIndex(sms => new
+                {
+                    sms.ExternalMessageId,
+                    sms.Sender,
+                    sms.ReceivedAt,
+                    sms.Index
+                })
+                .IsUnique();
         });
     }
 }

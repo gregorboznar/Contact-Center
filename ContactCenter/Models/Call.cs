@@ -22,5 +22,13 @@ public class Call
 
   public DateTime? StartedAt { get; set; }
 
+  public DateTime? RingingAt { get; set; }
+
+  public DateTime? AnsweredAt { get; set; }
+
   public DateTime? EndedAt { get; set; }
+
+  public string? Notes { get; set; }
+
+  public string? Disposition { get; set; }
 }

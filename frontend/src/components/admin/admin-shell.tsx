@@ -17,12 +17,14 @@ import {
 import { Input } from "@/components/ui/input"
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar"
 import { useAuth } from "@/providers/auth-provider"
+import { useBrowserPhone } from "@/providers/browser-phone-provider"
 
 const routes = [
   { end: true, href: "/admin", label: "Dashboard" },
   { href: "/admin/users", label: "Users" },
   { href: "/admin/settings", label: "Settings" },
   { href: "/admin/call", label: "Call" },
+  { href: "/admin/sms", label: "SMS" },
 ]
 
 function findCurrentRoute(pathname: string) {
@@ -46,6 +48,7 @@ function getInitials(firstName?: string, lastName?: string, email?: string | nul
 function AdminShell() {
   const location = useLocation()
   const { logout, user } = useAuth()
+  const { hasPersistentCallBar } = useBrowserPhone()
   const [searchValue, setSearchValue] = useState("")
 
   const currentRoute = useMemo(() => findCurrentRoute(location.pathname), [location.pathname])
@@ -70,7 +73,8 @@ function AdminShell() {
                 </div>
               </div>
 
-              <div className="hidden items-center gap-3 md:flex">
+              <div className="flex items-center gap-2">
+                <div className="hidden items-center gap-3 md:flex">
                 <div className="relative w-72">
                   <SearchIcon className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
 
@@ -127,12 +131,13 @@ function AdminShell() {
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
+                </div>
               </div>
             </div>
           </div>
         </header>
 
-        <main className="flex-1">
+        <main className={hasPersistentCallBar ? "flex-1 pb-28" : "flex-1"}>
           <div className="mx-auto w-full max-w-7xl px-6 py-6 lg:px-8 lg:py-8">
             <Outlet />
           </div>

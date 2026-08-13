@@ -6,7 +6,6 @@ import {
   useState,
   type PropsWithChildren,
 } from "react"
-import { PhoneCallIcon, PhoneOffIcon } from "lucide-react"
 import * as JsSIP from "jssip"
 import type {
   ConnectedEvent,
@@ -18,21 +17,27 @@ import type {
 } from "jssip/lib/UA"
 import type {
   EndEvent,
+  HoldEvent,
   OutgoingEvent,
   PeerConnectionEvent,
   RTCSession,
 } from "jssip/lib/RTCSession"
 
 import { api, getApiErrorMessage } from "@/api"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  ActiveCallBar,
+  CallWrapUpDialog,
+  IncomingCallPopup,
+  type ActiveCallView,
+  type WrapUpCallView,
+} from "@/components/calls/global-call-workspace"
 import {
   isInternalExtension,
   normalizePhoneNumber,
   toAsteriskDialString,
 } from "@/lib/phone-number"
-import type { CallRecord } from "@/types/calls"
 import { useAuth } from "@/providers/auth-provider"
+import type { CallDirection, CallRecord, CallStatus } from "@/types/calls"
 
 const AUTO_CONNECT_KEY = "browserPhoneAutoConnect"
 
@@ -43,14 +48,25 @@ type RegistrationStatus =
   | "Registered"
   | "Failed"
 
-type BrowserCallStatus =
-  | "Idle"
-  | "Incoming"
-  | "Calling"
-  | "Ringing"
-  | "InCall"
-  | "Ended"
-  | "Failed"
+type BrowserCallStatus = "Idle" | CallStatus
+
+type IncomingCallView = {
+  callerName: string | null
+  callerNumber: string
+}
+
+type SessionMetadata = {
+  callId: string | null
+  contactName: string | null
+  connectedAt: number | null
+  direction: CallDirection
+  internal: boolean
+  logPromise: Promise<CallRecord | null> | null
+  phoneNumber: string
+  statusSyncPromise: Promise<void>
+  terminalHandled: boolean
+  wasConnected: boolean
+}
 
 type BrowserPhoneContextValue = {
   callHistoryRevision: number
@@ -58,15 +74,13 @@ type BrowserPhoneContextValue = {
   connect: () => void
   disconnect: () => void
   error: string
+  hasPersistentCallBar: boolean
   hasUa: boolean
-  hangup: () => void
   isCallActive: boolean
-  isMuted: boolean
   isStarting: boolean
   loggingWarning: string
   registrationStatus: RegistrationStatus
   startCall: (input: string) => Promise<void>
-  toggleMute: () => void
 }
 
 const BrowserPhoneContext = createContext<BrowserPhoneContextValue | null>(null)
@@ -76,34 +90,61 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
   const [registrationStatus, setRegistrationStatus] =
     useState<RegistrationStatus>("Disconnected")
   const [callStatus, setCallStatus] = useState<BrowserCallStatus>("Idle")
-  const [incomingCaller, setIncomingCaller] = useState<string | null>(null)
+  const [activeCall, setActiveCallState] = useState<ActiveCallView | null>(null)
+  const [incomingCall, setIncomingCall] = useState<IncomingCallView | null>(null)
+  const [wrapUpCall, setWrapUpCall] = useState<WrapUpCallView | null>(null)
   const [hasUa, setHasUa] = useState(false)
   const [isAnsweringIncoming, setIsAnsweringIncoming] = useState(false)
   const [isMuted, setIsMuted] = useState(false)
+  const [isHoldPending, setIsHoldPending] = useState(false)
   const [isStarting, setIsStarting] = useState(false)
+  const [isSavingWrapUp, setIsSavingWrapUp] = useState(false)
   const [error, setError] = useState("")
   const [loggingWarning, setLoggingWarning] = useState("")
+  const [wrapUpError, setWrapUpError] = useState("")
   const [ringtoneBlocked, setRingtoneBlocked] = useState(false)
   const [callHistoryRevision, setCallHistoryRevision] = useState(0)
 
+  const activeCallRef = useRef<ActiveCallView | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const answeringIncomingRef = useRef(false)
-  const incomingNotificationRef = useRef<Notification | null>(null)
-  const incomingSessionRef = useRef<RTCSession | null>(null)
-  const localStreamRef = useRef<MediaStream | null>(null)
-  const remoteStreamRef = useRef<MediaStream | null>(null)
-  const ringtoneRef = useRef<HTMLAudioElement | null>(null)
-  const sessionRef = useRef<RTCSession | null>(null)
-  const statusSyncRef = useRef<Promise<void>>(Promise.resolve())
-  const uaRef = useRef<JsSIP.UA | null>(null)
   const declinedSessionsRef = useRef(new WeakSet<RTCSession>())
   const disconnectingRef = useRef(false)
-  const userHangupRef = useRef(false)
-  const registrationStatusRef = useRef<RegistrationStatus>("Disconnected")
+  const incomingNotificationRef = useRef<Notification | null>(null)
+  const incomingSessionRef = useRef<RTCSession | null>(null)
   const isAuthenticatedRef = useRef(isAuthenticated)
+  const localStreamRef = useRef<MediaStream | null>(null)
+  const remoteStreamRef = useRef<MediaStream | null>(null)
+  const registrationStatusRef = useRef<RegistrationStatus>("Disconnected")
+  const ringtoneRef = useRef<HTMLAudioElement | null>(null)
+  const sessionMetadataRef = useRef(new WeakMap<RTCSession, SessionMetadata>())
+  const sessionRef = useRef<RTCSession | null>(null)
+  const uaRef = useRef<JsSIP.UA | null>(null)
+  const userHangupRef = useRef(false)
+  const wrapUpStatusSyncRef = useRef<Promise<void>>(Promise.resolve())
 
   const isCallActive =
-    isStarting || ["Incoming", "Calling", "Ringing", "InCall"].includes(callStatus)
+    isStarting ||
+    incomingCall !== null ||
+    (activeCall !== null &&
+      ["Calling", "Ringing", "Connected", "OnHold"].includes(activeCall.status))
+  const hasPersistentCallBar =
+    activeCall?.status === "Connected" || activeCall?.status === "OnHold"
+
+  function setActiveCall(call: ActiveCallView | null) {
+    activeCallRef.current = call
+    setActiveCallState(call)
+  }
+
+  function updateActiveCall(update: Partial<ActiveCallView>) {
+    const current = activeCallRef.current
+
+    if (!current) {
+      return
+    }
+
+    setActiveCall({ ...current, ...update })
+  }
 
   function setPhoneRegistrationStatus(status: RegistrationStatus) {
     registrationStatusRef.current = status
@@ -143,19 +184,11 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
   }
 
   async function enableRingtoneSound() {
-    const ringtone = ringtoneRef.current
-
-    if (!ringtone) {
-      return
-    }
-
     try {
-      await ringtone.play()
+      await ringtoneRef.current?.play()
       setRingtoneBlocked(false)
-      console.info("[BrowserPhone] ringtone started")
     } catch (playError) {
-      setRingtoneBlocked(true)
-      console.warn("[BrowserPhone] ringtone blocked by browser", playError)
+      console.warn("[BrowserPhone] ringtone remains blocked", playError)
     }
   }
 
@@ -199,31 +232,6 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
     incomingNotificationRef.current = null
   }
 
-  function finishSession(session: RTCSession) {
-    const isActiveSession = sessionRef.current === session
-    const isIncomingSession = incomingSessionRef.current === session
-
-    if (!isActiveSession && !isIncomingSession) {
-      return
-    }
-
-    if (isActiveSession) {
-      sessionRef.current = null
-    }
-
-    if (isIncomingSession) {
-      incomingSessionRef.current = null
-      setIncomingCaller(null)
-      closeIncomingNotification()
-      stopRingtone()
-      setRingtoneBlocked(false)
-    }
-
-    setIsMuted(false)
-    stopLocalMedia()
-    clearRemoteAudio()
-  }
-
   function attachRemoteAudio(peerconnection: RTCPeerConnection) {
     peerconnection.addEventListener("track", (event) => {
       const remoteStream = event.streams[0] ?? new MediaStream([event.track])
@@ -238,12 +246,42 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
     })
   }
 
-  function syncCallStatus(
-    callId: string,
-    status: Exclude<BrowserCallStatus, "Idle" | "Incoming" | "Calling">,
+  function showNativeIncomingNotification(caller: string) {
+    if (!("Notification" in window) || Notification.permission !== "granted") {
+      return
+    }
+
+    closeIncomingNotification()
+    incomingNotificationRef.current = new Notification(`Incoming call from ${caller}`)
+  }
+
+  function getMetadata(session: RTCSession) {
+    return sessionMetadataRef.current.get(session) ?? null
+  }
+
+  function syncSessionStatus(
+    session: RTCSession,
+    status: CallStatus,
     errorMessage?: string,
   ) {
-    statusSyncRef.current = statusSyncRef.current.then(async () => {
+    const metadata = getMetadata(session)
+
+    if (!metadata || metadata.internal) {
+      return
+    }
+
+    metadata.statusSyncPromise = metadata.statusSyncPromise.then(async () => {
+      const callLog = metadata.callId
+        ? null
+        : await metadata.logPromise
+      const callId = metadata.callId ?? callLog?.id
+
+      if (!callId) {
+        return
+      }
+
+      metadata.callId = callId
+
       try {
         await api.post(`/calls/${callId}/status`, { status, errorMessage })
         setLoggingWarning("")
@@ -259,15 +297,136 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
     })
   }
 
-  function showNativeIncomingNotification(caller: string) {
-    if (!("Notification" in window) || Notification.permission !== "granted") {
+  function attachHoldListeners(session: RTCSession) {
+    session.on("hold", ({ originator }: HoldEvent) => {
+      if (String(originator) !== "local" || sessionRef.current !== session) {
+        return
+      }
+
+      console.info("[BrowserPhone] call placed on hold")
+      setIsHoldPending(false)
+      setCallStatus("OnHold")
+      updateActiveCall({ status: "OnHold" })
+      syncSessionStatus(session, "OnHold")
+    })
+
+    session.on("unhold", ({ originator }: HoldEvent) => {
+      if (String(originator) !== "local" || sessionRef.current !== session) {
+        return
+      }
+
+      console.info("[BrowserPhone] call resumed")
+      setIsHoldPending(false)
+      setCallStatus("Connected")
+      updateActiveCall({ status: "Connected" })
+      syncSessionStatus(session, "Connected")
+    })
+  }
+
+  function markSessionConnected(session: RTCSession) {
+    const metadata = getMetadata(session)
+
+    if (!metadata || metadata.wasConnected || metadata.terminalHandled) {
       return
     }
 
+    metadata.wasConnected = true
+    metadata.connectedAt = Date.now()
+    setCallStatus("Connected")
+    updateActiveCall({ connectedAt: metadata.connectedAt, status: "Connected" })
+    syncSessionStatus(session, "Connected")
+    console.info("[BrowserPhone] call connected", {
+      direction: metadata.direction,
+      phoneNumber: metadata.phoneNumber,
+    })
+  }
+
+  function cleanUpSession(session: RTCSession) {
+    if (sessionRef.current === session) {
+      sessionRef.current = null
+    }
+
+    if (incomingSessionRef.current === session) {
+      incomingSessionRef.current = null
+    }
+
+    setIncomingCall(null)
     closeIncomingNotification()
-    incomingNotificationRef.current = new Notification(
-      `Incoming call from ${caller}`,
-    )
+    stopRingtone()
+    setRingtoneBlocked(false)
+    setIsMuted(false)
+    setIsHoldPending(false)
+    stopLocalMedia()
+    clearRemoteAudio()
+    setActiveCall(null)
+  }
+
+  async function prepareWrapUp(metadata: SessionMetadata, endedAt: number) {
+    const callLog = metadata.callId ? null : await metadata.logPromise
+    const callId = metadata.callId ?? callLog?.id
+
+    if (!callId) {
+      setLoggingWarning(
+        "The connected call ended, but no backend call record is available for wrap-up.",
+      )
+      return
+    }
+
+    metadata.callId = callId
+    wrapUpStatusSyncRef.current = metadata.statusSyncPromise
+    setWrapUpError("")
+    setWrapUpCall({
+      callId,
+      contactName: metadata.contactName,
+      direction: metadata.direction,
+      durationSeconds: metadata.connectedAt
+        ? Math.max(0, Math.floor((endedAt - metadata.connectedAt) / 1000))
+        : 0,
+      phoneNumber: metadata.phoneNumber,
+    })
+  }
+
+  function completeSession(
+    session: RTCSession,
+    terminalStatus: Extract<CallStatus, "Completed" | "Missed" | "Declined" | "Busy" | "Failed">,
+    errorMessage?: string,
+  ) {
+    const metadata = getMetadata(session)
+
+    if (!metadata || metadata.terminalHandled) {
+      return
+    }
+
+    metadata.terminalHandled = true
+    const endedAt = Date.now()
+    setCallStatus(terminalStatus)
+    syncSessionStatus(session, terminalStatus, errorMessage)
+    cleanUpSession(session)
+
+    if (metadata.wasConnected && !metadata.internal) {
+      void prepareWrapUp(metadata, endedAt)
+    }
+  }
+
+  function beginIncomingLog(metadata: SessionMetadata) {
+    metadata.logPromise = api
+      .post<CallRecord>("/calls/incoming-log", {
+        phoneNumber: metadata.phoneNumber,
+      })
+      .then(({ data }) => {
+        metadata.callId = data.id
+        setCallHistoryRevision((revision) => revision + 1)
+        return data
+      })
+      .catch((requestError) => {
+        setLoggingWarning(
+          getApiErrorMessage(
+            requestError,
+            "The incoming call continued, but its call log could not be created.",
+          ),
+        )
+        return null
+      })
   }
 
   function handleIncomingSession(session: RTCSession) {
@@ -276,32 +435,62 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
       return
     }
 
-    const caller = session.remote_identity?.uri?.user || "Unknown caller"
-    console.info("[BrowserPhone] incoming call received", { caller, session })
+    const callerNumber = session.remote_identity?.uri?.user || "Unknown caller"
+    const callerName = session.remote_identity?.display_name?.trim() || null
+    const internalCall = isInternalExtension(normalizePhoneNumber(callerNumber))
+    const metadata: SessionMetadata = {
+      callId: null,
+      contactName: callerName,
+      connectedAt: null,
+      direction: "Inbound",
+      internal: internalCall,
+      logPromise: null,
+      phoneNumber: callerNumber,
+      statusSyncPromise: Promise.resolve(),
+      terminalHandled: false,
+      wasConnected: false,
+    }
 
+    console.info("[BrowserPhone] incoming call", { callerName, callerNumber })
+    sessionMetadataRef.current.set(session, metadata)
     incomingSessionRef.current = session
-    setIncomingCaller(caller)
-    setCallStatus("Incoming")
+    setIncomingCall({ callerName, callerNumber })
+    setCallStatus("Ringing")
     setError("")
-    showNativeIncomingNotification(caller)
+    setLoggingWarning("")
+    if (!internalCall) {
+      beginIncomingLog(metadata)
+    }
+    showNativeIncomingNotification(callerName || callerNumber)
     void startRingtone()
 
     session.on("peerconnection", ({ peerconnection }: PeerConnectionEvent) => {
       attachRemoteAudio(peerconnection)
     })
+    attachHoldListeners(session)
     session.on("accepted", () => {
       console.info("[BrowserPhone] incoming call accepted")
     })
+    session.on("confirmed", () => {
+      markSessionConnected(session)
+    })
     session.on("ended", () => {
       console.info("[BrowserPhone] incoming call ended")
-      setCallStatus(disconnectingRef.current ? "Idle" : "Ended")
-      finishSession(session)
+      completeSession(session, metadata.wasConnected ? "Completed" : "Missed")
     })
     session.on("failed", ({ cause }: EndEvent) => {
       console.error("[BrowserPhone] incoming call failed", { cause })
-      const wasDeclined = declinedSessionsRef.current.has(session)
-      setCallStatus(wasDeclined || disconnectingRef.current ? "Idle" : "Failed")
-      finishSession(session)
+
+      if (declinedSessionsRef.current.has(session)) {
+        completeSession(session, "Declined")
+        return
+      }
+
+      completeSession(
+        session,
+        metadata.wasConnected ? "Failed" : "Missed",
+        metadata.wasConnected ? cause : undefined,
+      )
     })
   }
 
@@ -332,7 +521,6 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
       const socket = new JsSIP.WebSocketInterface(
         "wss://contact-center.glab.si:8089/ws",
       )
-
       const ua = new JsSIP.UA({
         sockets: [socket],
         uri: "sip:2001@contact-center.glab.si",
@@ -436,16 +624,20 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
 
     if (incomingSession) {
       declinedSessionsRef.current.add(incomingSession)
+      completeSession(incomingSession, "Declined")
       incomingSession.terminate()
-      finishSession(incomingSession)
     }
 
     const activeSession = sessionRef.current
 
     if (activeSession) {
+      const metadata = getMetadata(activeSession)
       userHangupRef.current = true
+      completeSession(
+        activeSession,
+        metadata?.wasConnected ? "Completed" : "Failed",
+      )
       activeSession.terminate()
-      finishSession(activeSession)
     }
 
     ua.stop()
@@ -467,9 +659,15 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
       return
     }
 
+    const metadata = getMetadata(session)
+
+    if (!metadata) {
+      return
+    }
+
     answeringIncomingRef.current = true
     setIsAnsweringIncoming(true)
-    console.info("[BrowserPhone] answer clicked")
+    console.info("[BrowserPhone] answering incoming call")
     stopRingtone()
     setError("")
 
@@ -486,7 +684,6 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
       }
 
       localStreamRef.current = localStream
-
       session.answer({
         mediaConstraints: { audio: true, video: false },
         mediaStream: localStream,
@@ -495,9 +692,15 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
 
       sessionRef.current = session
       incomingSessionRef.current = null
-      setIncomingCaller(null)
+      setIncomingCall(null)
       closeIncomingNotification()
-      setCallStatus("InCall")
+      setActiveCall({
+        contactName: metadata.contactName,
+        connectedAt: null,
+        direction: metadata.direction,
+        phoneNumber: metadata.phoneNumber,
+        status: "Ringing",
+      })
     } catch (answerError) {
       stopLocalMedia()
       setError(
@@ -518,12 +721,11 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
       return
     }
 
-    console.info("[BrowserPhone] decline clicked")
+    console.info("[BrowserPhone] declining incoming call")
     stopRingtone()
     declinedSessionsRef.current.add(session)
+    completeSession(session, "Declined")
     session.terminate()
-    finishSession(session)
-    setCallStatus("Idle")
   }
 
   async function startCall(input: string) {
@@ -576,15 +778,12 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
 
     let callLog: CallRecord | null = null
 
-    if (internalCall) {
-      setCallStatus("Calling")
-    } else {
+    if (!internalCall) {
       try {
         const response = await api.post<CallRecord>("/calls/start-log", {
           phoneNumber: normalizedPhoneNumber,
         })
         callLog = response.data
-        setCallStatus("Calling")
         setCallHistoryRevision((revision) => revision + 1)
       } catch (requestError) {
         stopLocalMedia()
@@ -597,19 +796,7 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
       }
     }
 
-    const handleTerminalEvent = (
-      session: RTCSession,
-      status: "Ended" | "Failed",
-      errorMessage?: string,
-    ) => {
-      setCallStatus(status)
-
-      if (callLog) {
-        syncCallStatus(callLog.id, status, errorMessage)
-      }
-
-      finishSession(session)
-    }
+    setCallStatus("Calling")
 
     try {
       let outgoingSession: RTCSession | null = null
@@ -628,39 +815,78 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
                 [180, 183].includes(event.response.status_code ?? 0)
               ) {
                 setCallStatus("Ringing")
+                updateActiveCall({ status: "Ringing" })
 
-                if (callLog) {
-                  syncCallStatus(callLog.id, "Ringing")
+                if (outgoingSession) {
+                  syncSessionStatus(outgoingSession, "Ringing")
                 }
               }
             },
             confirmed: () => {
-              setCallStatus("InCall")
-
-              if (callLog) {
-                syncCallStatus(callLog.id, "InCall")
+              if (outgoingSession) {
+                markSessionConnected(outgoingSession)
               }
             },
             ended: () => {
               if (outgoingSession) {
-                handleTerminalEvent(outgoingSession, "Ended")
+                const metadata = getMetadata(outgoingSession)
+                completeSession(
+                  outgoingSession,
+                  metadata?.wasConnected ? "Completed" : "Failed",
+                )
               }
             },
             failed: ({ cause }) => {
-              if (outgoingSession) {
-                handleTerminalEvent(
-                  outgoingSession,
-                  userHangupRef.current ? "Ended" : "Failed",
-                  userHangupRef.current ? undefined : cause,
-                )
+              if (!outgoingSession) {
+                return
               }
+
+              const metadata = getMetadata(outgoingSession)
+              let terminalStatus: "Completed" | "Declined" | "Busy" | "Failed"
+
+              if (metadata?.wasConnected && userHangupRef.current) {
+                terminalStatus = "Completed"
+              } else if (cause.toLowerCase().includes("busy")) {
+                terminalStatus = "Busy"
+              } else if (cause.toLowerCase().includes("rejected")) {
+                terminalStatus = "Declined"
+              } else {
+                terminalStatus = "Failed"
+              }
+
+              completeSession(
+                outgoingSession,
+                terminalStatus,
+                terminalStatus === "Failed" ? cause : undefined,
+              )
             },
           },
         },
       )
 
       outgoingSession = session
+      const metadata: SessionMetadata = {
+        callId: callLog?.id ?? null,
+        contactName: null,
+        connectedAt: null,
+        direction: "Outbound",
+        internal: internalCall,
+        logPromise: callLog ? Promise.resolve(callLog) : null,
+        phoneNumber: normalizedPhoneNumber,
+        statusSyncPromise: Promise.resolve(),
+        terminalHandled: false,
+        wasConnected: false,
+      }
+      sessionMetadataRef.current.set(session, metadata)
       sessionRef.current = session
+      attachHoldListeners(session)
+      setActiveCall({
+        contactName: null,
+        connectedAt: null,
+        direction: "Outbound",
+        phoneNumber: normalizedPhoneNumber,
+        status: "Calling",
+      })
       setIsStarting(false)
     } catch (callError) {
       const message =
@@ -671,7 +897,17 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
       setCallStatus("Failed")
 
       if (callLog) {
-        syncCallStatus(callLog.id, "Failed", message)
+        try {
+          await api.post(`/calls/${callLog.id}/status`, {
+            status: "Failed",
+            errorMessage: message,
+          })
+          setCallHistoryRevision((revision) => revision + 1)
+        } catch (requestError) {
+          setLoggingWarning(
+            getApiErrorMessage(requestError, "The failed call status could not be saved."),
+          )
+        }
       }
 
       stopLocalMedia()
@@ -693,7 +929,7 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
   function toggleMute() {
     const session = sessionRef.current
 
-    if (!session || callStatus !== "InCall") {
+    if (!session || !["Connected", "OnHold"].includes(callStatus)) {
       return
     }
 
@@ -703,6 +939,58 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
     } else {
       session.mute({ audio: true })
       setIsMuted(true)
+    }
+  }
+
+  function toggleHold() {
+    const session = sessionRef.current
+
+    if (!session || isHoldPending || !["Connected", "OnHold"].includes(callStatus)) {
+      return
+    }
+
+    setIsHoldPending(true)
+    setError("")
+    const started = callStatus === "OnHold"
+      ? session.unhold({}, () => setIsHoldPending(false))
+      : session.hold({}, () => setIsHoldPending(false))
+
+    if (!started) {
+      setIsHoldPending(false)
+      setError(
+        callStatus === "OnHold"
+          ? "The call could not be resumed."
+          : "The call could not be placed on hold.",
+      )
+    }
+  }
+
+  async function saveWrapUp(disposition: string, notes: string) {
+    if (!wrapUpCall || isSavingWrapUp) {
+      return
+    }
+
+    setIsSavingWrapUp(true)
+    setWrapUpError("")
+
+    try {
+      await wrapUpStatusSyncRef.current
+      await api.post(`/calls/${wrapUpCall.callId}/wrap-up`, {
+        disposition,
+        notes,
+      })
+      setWrapUpCall(null)
+      setCallStatus("Idle")
+      setCallHistoryRevision((revision) => revision + 1)
+    } catch (requestError) {
+      setWrapUpError(
+        getApiErrorMessage(
+          requestError,
+          "The call wrap-up could not be saved. Please try again.",
+        ),
+      )
+    } finally {
+      setIsSavingWrapUp(false)
     }
   }
 
@@ -781,16 +1069,13 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
     }
 
     document.addEventListener("visibilitychange", reconnectWhenVisible)
-
-    return () => {
-      document.removeEventListener("visibilitychange", reconnectWhenVisible)
-    }
+    return () => document.removeEventListener("visibilitychange", reconnectWhenVisible)
     // The listener reads current state from refs to avoid replacing the UA.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
-    if (!["Incoming", "Calling", "Ringing", "InCall"].includes(callStatus)) {
+    if (callStatus !== "Connected" && callStatus !== "OnHold") {
       return
     }
 
@@ -802,10 +1087,7 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
     }
 
     window.addEventListener("beforeunload", warnBeforeLeaving)
-
-    return () => {
-      window.removeEventListener("beforeunload", warnBeforeLeaving)
-    }
+    return () => window.removeEventListener("beforeunload", warnBeforeLeaving)
   }, [callStatus])
 
   return (
@@ -816,70 +1098,47 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
         connect,
         disconnect,
         error,
+        hasPersistentCallBar,
         hasUa,
-        hangup,
         isCallActive,
-        isMuted,
         isStarting,
         loggingWarning,
         registrationStatus,
         startCall,
-        toggleMute,
       }}
     >
       {children}
 
-      {incomingCaller ? (
-        <Card className="fixed right-4 top-4 z-[100] w-[calc(100%-2rem)] max-w-xs border-primary/30 shadow-xl">
-          <CardHeader className="gap-0 p-3 pb-2">
-            <div className="flex items-center gap-2.5">
-              <span className="relative flex size-8 items-center justify-center rounded-full bg-primary/10 text-primary">
-                <span className="absolute inset-0 animate-ping rounded-full bg-primary/20" />
-                <PhoneCallIcon className="relative size-4" />
-              </span>
-              <div>
-                <CardTitle className="text-sm">Incoming call</CardTitle>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  From: {incomingCaller}
-                </p>
-              </div>
-            </div>
-          </CardHeader>
-          <CardContent className="grid grid-cols-2 gap-1.5 p-3 pt-0">
-            {ringtoneBlocked ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                className="col-span-2"
-                onClick={() => void enableRingtoneSound()}
-              >
-                Enable sound
-              </Button>
-            ) : null}
-            <Button
-              type="button"
-              size="sm"
-              className="bg-emerald-600 text-white hover:bg-emerald-700"
-              onClick={() => void answerIncomingCall()}
-              disabled={isAnsweringIncoming}
-            >
-              <PhoneCallIcon data-icon="inline-start" />
-              {isAnsweringIncoming ? "Answering..." : "Answer"}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="destructive"
-              className="bg-red-600 text-white hover:bg-red-700"
-              onClick={declineIncomingCall}
-            >
-              <PhoneOffIcon data-icon="inline-start" />
-              Decline
-            </Button>
-          </CardContent>
-        </Card>
+      {incomingCall ? (
+        <IncomingCallPopup
+          callerName={incomingCall.callerName}
+          callerNumber={incomingCall.callerNumber}
+          isAnswering={isAnsweringIncoming}
+          onAnswer={() => void answerIncomingCall()}
+          onDecline={declineIncomingCall}
+          onEnableSound={() => void enableRingtoneSound()}
+          ringtoneBlocked={ringtoneBlocked}
+        />
       ) : null}
+
+      {activeCall && hasPersistentCallBar ? (
+        <ActiveCallBar
+          call={activeCall}
+          isHoldPending={isHoldPending}
+          isMuted={isMuted}
+          onEnd={hangup}
+          onToggleHold={toggleHold}
+          onToggleMute={toggleMute}
+        />
+      ) : null}
+
+      <CallWrapUpDialog
+        key={wrapUpCall?.callId ?? "no-wrap-up"}
+        call={wrapUpCall}
+        error={wrapUpError}
+        isSaving={isSavingWrapUp}
+        onSave={saveWrapUp}
+      />
 
       <audio ref={audioRef} autoPlay className="hidden" />
     </BrowserPhoneContext.Provider>
