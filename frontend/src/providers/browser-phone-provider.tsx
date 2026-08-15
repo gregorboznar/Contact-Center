@@ -26,10 +26,8 @@ import type {
 import { api, getApiErrorMessage } from "@/api"
 import {
   ActiveCallBar,
-  CallWrapUpDialog,
   IncomingCallPopup,
   type ActiveCallView,
-  type WrapUpCallView,
 } from "@/components/calls/global-call-workspace"
 import {
   isInternalExtension,
@@ -92,16 +90,13 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
   const [callStatus, setCallStatus] = useState<BrowserCallStatus>("Idle")
   const [activeCall, setActiveCallState] = useState<ActiveCallView | null>(null)
   const [incomingCall, setIncomingCall] = useState<IncomingCallView | null>(null)
-  const [wrapUpCall, setWrapUpCall] = useState<WrapUpCallView | null>(null)
   const [hasUa, setHasUa] = useState(false)
   const [isAnsweringIncoming, setIsAnsweringIncoming] = useState(false)
   const [isMuted, setIsMuted] = useState(false)
   const [isHoldPending, setIsHoldPending] = useState(false)
   const [isStarting, setIsStarting] = useState(false)
-  const [isSavingWrapUp, setIsSavingWrapUp] = useState(false)
   const [error, setError] = useState("")
   const [loggingWarning, setLoggingWarning] = useState("")
-  const [wrapUpError, setWrapUpError] = useState("")
   const [ringtoneBlocked, setRingtoneBlocked] = useState(false)
   const [callHistoryRevision, setCallHistoryRevision] = useState(0)
 
@@ -121,7 +116,6 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
   const sessionRef = useRef<RTCSession | null>(null)
   const uaRef = useRef<JsSIP.UA | null>(null)
   const userHangupRef = useRef(false)
-  const wrapUpStatusSyncRef = useRef<Promise<void>>(Promise.resolve())
 
   const isCallActive =
     isStarting ||
@@ -361,31 +355,6 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
     setActiveCall(null)
   }
 
-  async function prepareWrapUp(metadata: SessionMetadata, endedAt: number) {
-    const callLog = metadata.callId ? null : await metadata.logPromise
-    const callId = metadata.callId ?? callLog?.id
-
-    if (!callId) {
-      setLoggingWarning(
-        "The connected call ended, but no backend call record is available for wrap-up.",
-      )
-      return
-    }
-
-    metadata.callId = callId
-    wrapUpStatusSyncRef.current = metadata.statusSyncPromise
-    setWrapUpError("")
-    setWrapUpCall({
-      callId,
-      contactName: metadata.contactName,
-      direction: metadata.direction,
-      durationSeconds: metadata.connectedAt
-        ? Math.max(0, Math.floor((endedAt - metadata.connectedAt) / 1000))
-        : 0,
-      phoneNumber: metadata.phoneNumber,
-    })
-  }
-
   function completeSession(
     session: RTCSession,
     terminalStatus: Extract<CallStatus, "Completed" | "Missed" | "Declined" | "Busy" | "Failed">,
@@ -398,14 +367,10 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
     }
 
     metadata.terminalHandled = true
-    const endedAt = Date.now()
     setCallStatus(terminalStatus)
     syncSessionStatus(session, terminalStatus, errorMessage)
     cleanUpSession(session)
-
-    if (metadata.wasConnected && !metadata.internal) {
-      void prepareWrapUp(metadata, endedAt)
-    }
+    setCallStatus("Idle")
   }
 
   function beginIncomingLog(metadata: SessionMetadata) {
@@ -965,35 +930,6 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
     }
   }
 
-  async function saveWrapUp(disposition: string, notes: string) {
-    if (!wrapUpCall || isSavingWrapUp) {
-      return
-    }
-
-    setIsSavingWrapUp(true)
-    setWrapUpError("")
-
-    try {
-      await wrapUpStatusSyncRef.current
-      await api.post(`/calls/${wrapUpCall.callId}/wrap-up`, {
-        disposition,
-        notes,
-      })
-      setWrapUpCall(null)
-      setCallStatus("Idle")
-      setCallHistoryRevision((revision) => revision + 1)
-    } catch (requestError) {
-      setWrapUpError(
-        getApiErrorMessage(
-          requestError,
-          "The call wrap-up could not be saved. Please try again.",
-        ),
-      )
-    } finally {
-      setIsSavingWrapUp(false)
-    }
-  }
-
   useEffect(() => {
     const ringtone = new Audio("/sounds/ringtone.mp3")
     ringtone.loop = true
@@ -1131,14 +1067,6 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
           onToggleMute={toggleMute}
         />
       ) : null}
-
-      <CallWrapUpDialog
-        key={wrapUpCall?.callId ?? "no-wrap-up"}
-        call={wrapUpCall}
-        error={wrapUpError}
-        isSaving={isSavingWrapUp}
-        onSave={saveWrapUp}
-      />
 
       <audio ref={audioRef} autoPlay className="hidden" />
     </BrowserPhoneContext.Provider>

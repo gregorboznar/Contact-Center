@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useEffect, useState } from "react"
 import {
   CirclePauseIcon,
   CirclePlayIcon,
@@ -14,30 +14,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { Label } from "@/components/ui/label"
-import { Textarea } from "@/components/ui/textarea"
 import type { CallDirection, CallStatus } from "@/types/calls"
-
-const dispositions = [
-  "Resolved",
-  "Follow up required",
-  "Callback requested",
-  "Interested",
-  "Not interested",
-  "Wrong number",
-  "No answer",
-  "Busy",
-  "Voicemail",
-  "Transferred",
-] as const
 
 type ActiveCallView = {
   contactName: string | null
@@ -64,21 +41,6 @@ type ActiveCallBarProps = {
   onEnd: () => void
   onToggleHold: () => void
   onToggleMute: () => void
-}
-
-type WrapUpCallView = {
-  callId: string
-  contactName: string | null
-  direction: CallDirection
-  durationSeconds: number
-  phoneNumber: string
-}
-
-type CallWrapUpDialogProps = {
-  call: WrapUpCallView | null
-  error: string
-  isSaving: boolean
-  onSave: (disposition: string, notes: string) => Promise<void>
 }
 
 function formatDuration(totalSeconds: number) {
@@ -248,112 +210,8 @@ function ActiveCallBar({
   )
 }
 
-function CallWrapUpDialog({ call, error, isSaving, onSave }: CallWrapUpDialogProps) {
-  const [disposition, setDisposition] = useState("")
-  const [notes, setNotes] = useState("")
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-
-    if (!disposition || isSaving) {
-      return
-    }
-
-    await onSave(disposition, notes)
-  }
-
-  return (
-    <Dialog open={Boolean(call)} dismissible={false}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Call wrap-up</DialogTitle>
-          <DialogDescription>
-            Save the outcome before returning to available work.
-          </DialogDescription>
-        </DialogHeader>
-
-        {call ? (
-          <form className="mt-5 space-y-5" onSubmit={handleSubmit}>
-            <div className="rounded-xl border bg-muted/30 p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="font-medium">{call.contactName || call.phoneNumber}</p>
-                  {call.contactName ? (
-                    <p className="text-sm text-muted-foreground">{call.phoneNumber}</p>
-                  ) : null}
-                </div>
-                <div className="text-right">
-                  <Badge variant="secondary">{call.direction}</Badge>
-                  <p className="mt-1 font-mono text-sm tabular-nums">
-                    {formatDuration(call.durationSeconds)}
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="call-disposition">Disposition</Label>
-              <select
-                id="call-disposition"
-                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
-                value={disposition}
-                onChange={(event) => setDisposition(event.target.value)}
-                disabled={isSaving}
-                required
-              >
-                <option value="">Select an outcome</option>
-                {dispositions.map((option) => (
-                  <option key={option} value={option}>
-                    {option}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <Label htmlFor="call-notes">Notes</Label>
-                <span className="text-xs tabular-nums text-muted-foreground">
-                  {notes.length}/4000
-                </span>
-              </div>
-              <Textarea
-                id="call-notes"
-                value={notes}
-                onChange={(event) => setNotes(event.target.value)}
-                maxLength={4000}
-                rows={5}
-                disabled={isSaving}
-                placeholder="Add context for the next agent or follow-up..."
-              />
-            </div>
-
-            {error ? (
-              <div
-                role="alert"
-                className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
-              >
-                {error}
-              </div>
-            ) : null}
-
-            <DialogFooter>
-              <Button type="submit" disabled={!disposition || isSaving}>
-                {isSaving ? <LoaderCircleIcon className="animate-spin" /> : null}
-                {isSaving ? "Saving..." : "Save & Finish"}
-              </Button>
-            </DialogFooter>
-          </form>
-        ) : null}
-      </DialogContent>
-    </Dialog>
-  )
-}
-
 export {
   ActiveCallBar,
-  CallWrapUpDialog,
   IncomingCallPopup,
   type ActiveCallView,
-  type WrapUpCallView,
 }
