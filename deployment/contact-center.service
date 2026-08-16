@@ -1,17 +1,20 @@
 [Unit]
-Description=Contact Center ASP.NET Core App
-After=network.target
+Description=Contact Center .NET API
+After=network.target postgresql.service
 
 [Service]
-Type=simple
-User=www-data
-Group=www-data
 WorkingDirectory=/var/www/contact-center/publish
 ExecStart=/usr/bin/dotnet /var/www/contact-center/publish/ContactCenter.dll
+
+Restart=always
+RestartSec=10
+
+User=www-data
+Group=www-data
+
 Environment=ASPNETCORE_ENVIRONMENT=Production
 Environment=ASPNETCORE_URLS=http://127.0.0.1:5000
-Restart=always
-RestartSec=5
+EnvironmentFile=/etc/contact-center/contact-center.env
 
 [Install]
 WantedBy=multi-user.target
