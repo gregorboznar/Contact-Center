@@ -4,7 +4,9 @@ set -Eeuo pipefail
 APP_DIR="/var/www/contact-center"
 PROJECT_DIR="$APP_DIR/ContactCenter"
 PROJECT_FILE="$PROJECT_DIR/ContactCenter.csproj"
+
 SERVICE_NAME="contact-center"
+ENV_FILE="/etc/contact-center/contact-center.env"
 
 CURRENT_PUBLISH="$APP_DIR/publish"
 NEW_PUBLISH="$APP_DIR/publish-new"
@@ -12,6 +14,89 @@ OLD_PUBLISH="$APP_DIR/publish-old"
 
 SERVICE_STOPPED=false
 DEPLOY_SWAPPED=false
+
+# ============================================================
+# HELPERS
+# ============================================================
+
+trim() {
+    local value="$1"
+
+    # Remove leading whitespace
+    value="${value#"${value%%[![:space:]]*}"}"
+
+    # Remove trailing whitespace
+    value="${value%"${value##*[![:space:]]}"}"
+
+    printf '%s' "$value"
+}
+
+load_env_file() {
+    local line
+    local key
+    local value
+
+    while IFS= read -r line || [ -n "$line" ]; do
+        # Remove Windows CR if present
+        line="${line%$'\r'}"
+
+        # Ignore empty lines
+        if [[ -z "$(trim "$line")" ]]; then
+            continue
+        fi
+
+        # Ignore comments
+        if [[ "$(trim "$line")" == \#* ]]; then
+            continue
+        fi
+
+        if [[ "$line" != *=* ]]; then
+            echo "ERROR: Invalid environment line:"
+            echo "$line"
+            return 1
+        fi
+
+        key="$(trim "${line%%=*}")"
+        value="$(trim "${line#*=}")"
+
+        # Environment variable names used by systemd/.NET
+        # must be valid variable names here too.
+        if [[ ! "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+            echo "ERROR: Invalid environment variable name:"
+            echo "$key"
+            return 1
+        fi
+
+        # Remove matching surrounding quotes without evaluating
+        # shell expressions inside the value.
+        if [[ ${#value} -ge 2 ]]; then
+            if [[ "${value:0:1}" == '"' && "${value: -1}" == '"' ]]; then
+                value="${value:1:${#value}-2}"
+            elif [[ "${value:0:1}" == "'" && "${value: -1}" == "'" ]]; then
+                value="${value:1:${#value}-2}"
+            fi
+        fi
+
+        export "$key=$value"
+    done
+}
+
+show_service_failure() {
+    echo
+    echo "==> Contact Center service status"
+
+    sudo systemctl status "$SERVICE_NAME" \
+        --no-pager \
+        --full || true
+
+    echo
+    echo "==> Last Contact Center logs"
+
+    sudo journalctl \
+        -u "$SERVICE_NAME" \
+        -n 100 \
+        --no-pager || true
+}
 
 handle_failure() {
     exit_code=$?
@@ -26,12 +111,27 @@ handle_failure() {
     if [ "$DEPLOY_SWAPPED" = true ] && [ -d "$OLD_PUBLISH" ]; then
         echo "==> Restoring previous backend release"
 
+        sudo systemctl stop "$SERVICE_NAME" || true
+
         rm -rf "$CURRENT_PUBLISH"
         mv "$OLD_PUBLISH" "$CURRENT_PUBLISH"
+
+        echo "==> Restoring permissions on previous release"
+
+        sudo chown -R root:www-data "$CURRENT_PUBLISH"
+
+        sudo find "$CURRENT_PUBLISH" \
+            -type d \
+            -exec chmod 750 {} \;
+
+        sudo find "$CURRENT_PUBLISH" \
+            -type f \
+            -exec chmod 640 {} \;
     fi
 
     if [ "$SERVICE_STOPPED" = true ]; then
         echo "==> Starting previous contact-center service"
+
         sudo systemctl start "$SERVICE_NAME" || true
     fi
 
@@ -47,6 +147,36 @@ echo "=========================================="
 echo
 
 cd "$APP_DIR"
+
+# ============================================================
+# PREFLIGHT
+# ============================================================
+
+echo "==> Checking production environment file"
+
+if ! sudo test -f "$ENV_FILE"; then
+    echo "ERROR: Production environment file does not exist:"
+    echo "$ENV_FILE"
+    false
+fi
+
+if ! sudo -u www-data test -r "$ENV_FILE"; then
+    echo "ERROR: www-data cannot read:"
+    echo "$ENV_FILE"
+    false
+fi
+
+echo "==> Checking systemd EnvironmentFile configuration"
+
+if ! sudo systemctl show "$SERVICE_NAME" \
+    -p EnvironmentFiles \
+    --value \
+    | grep -Fq "$ENV_FILE"; then
+
+    echo "ERROR: $SERVICE_NAME is not configured to use:"
+    echo "$ENV_FILE"
+    false
+fi
 
 # ============================================================
 # GIT
@@ -69,16 +199,34 @@ echo "==> Removing temporary publish directory"
 rm -rf "$NEW_PUBLISH"
 
 echo "==> Publishing backend to temporary directory"
+
 dotnet publish "$PROJECT_FILE" \
     --configuration Release \
     --output "$NEW_PUBLISH" \
     --no-restore
 
 # ============================================================
+# VALIDATE NEW BACKEND
+# ============================================================
+
+echo "==> Validating published production configuration"
+
+if [ -f "$NEW_PUBLISH/appsettings.Production.json" ]; then
+    python3 -m json.tool \
+        "$NEW_PUBLISH/appsettings.Production.json" \
+        >/dev/null
+
+    echo "==> appsettings.Production.json is valid"
+else
+    echo "==> No appsettings.Production.json found in published release"
+fi
+
+# ============================================================
 # FRONTEND
 # ============================================================
 
 echo "==> Building frontend"
+
 cd "$APP_DIR/frontend"
 
 export VITE_API_BASE_URL="/api"
@@ -96,11 +244,23 @@ npm run build
 cd "$APP_DIR"
 
 # ============================================================
+# LOAD PRODUCTION ENVIRONMENT
+# ============================================================
+
+echo "==> Loading production environment for deployment commands"
+
+load_env_file < <(sudo cat "$ENV_FILE")
+
+export ASPNETCORE_ENVIRONMENT=Production
+
+# ============================================================
 # STOP APPLICATION
 # ============================================================
 
 echo "==> Stopping contact-center service"
+
 sudo systemctl stop "$SERVICE_NAME"
+
 SERVICE_STOPPED=true
 
 # ============================================================
@@ -111,7 +271,6 @@ echo "==> Applying Entity Framework database migrations"
 
 cd "$PROJECT_DIR"
 
-ASPNETCORE_ENVIRONMENT=Production \
 dotnet ef database update \
     --project "$PROJECT_FILE"
 
@@ -124,6 +283,7 @@ echo "==> Database migrations completed successfully"
 # ============================================================
 
 echo "==> Removing older backup"
+
 rm -rf "$OLD_PUBLISH"
 
 echo "==> Moving current release to backup"
@@ -137,34 +297,89 @@ fi
 # ============================================================
 
 echo "==> Activating new backend release"
+
 mv "$NEW_PUBLISH" "$CURRENT_PUBLISH"
+
 DEPLOY_SWAPPED=true
+
+# ============================================================
+# PERMISSIONS
+# ============================================================
+
+echo "==> Setting backend ownership"
+
+sudo chown -R root:www-data "$CURRENT_PUBLISH"
+
+echo "==> Setting directory permissions"
+
+sudo find "$CURRENT_PUBLISH" \
+    -type d \
+    -exec chmod 750 {} \;
+
+echo "==> Setting file permissions"
+
+sudo find "$CURRENT_PUBLISH" \
+    -type f \
+    -exec chmod 640 {} \;
+
+echo "==> Verifying appsettings permissions"
+
+if [ -f "$CURRENT_PUBLISH/appsettings.Production.json" ]; then
+    if ! sudo -u www-data test -r \
+        "$CURRENT_PUBLISH/appsettings.Production.json"; then
+
+        echo "ERROR: www-data cannot read appsettings.Production.json"
+        false
+    fi
+fi
 
 # ============================================================
 # START APPLICATION
 # ============================================================
 
 echo "==> Starting contact-center service"
+
 sudo systemctl start "$SERVICE_NAME"
+
+echo "==> Waiting for backend startup"
+
+sleep 5
+
+# ============================================================
+# VERIFY SYSTEMD
+# ============================================================
 
 echo "==> Verifying service is running"
 
-sleep 2
-
 if ! sudo systemctl is-active --quiet "$SERVICE_NAME"; then
-    echo "==> Service failed to start"
+    echo "ERROR: Contact Center service failed to stay running"
 
-    sudo systemctl status "$SERVICE_NAME" \
-        --no-pager \
-        --full || true
-
-    sudo journalctl \
-        -u "$SERVICE_NAME" \
-        -n 100 \
-        --no-pager || true
+    show_service_failure
 
     false
 fi
+
+# ============================================================
+# VERIFY HTTP BACKEND
+# ============================================================
+
+echo "==> Verifying backend responds on 127.0.0.1:5000"
+
+if ! curl \
+    --silent \
+    --show-error \
+    --output /dev/null \
+    --max-time 5 \
+    http://127.0.0.1:5000/; then
+
+    echo "ERROR: Backend is running but not responding on port 5000"
+
+    show_service_failure
+
+    false
+fi
+
+echo "==> Backend is responding"
 
 SERVICE_STOPPED=false
 DEPLOY_SWAPPED=false
@@ -174,6 +389,7 @@ DEPLOY_SWAPPED=false
 # ============================================================
 
 echo "==> Reloading nginx"
+
 sudo systemctl reload nginx
 
 # ============================================================
@@ -181,6 +397,7 @@ sudo systemctl reload nginx
 # ============================================================
 
 echo "==> Removing previous backend release"
+
 rm -rf "$OLD_PUBLISH"
 
 echo
