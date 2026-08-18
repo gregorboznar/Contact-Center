@@ -59,16 +59,15 @@ load_env_file() {
         key="$(trim "${line%%=*}")"
         value="$(trim "${line#*=}")"
 
-        # Environment variable names used by systemd/.NET
-        # must be valid variable names here too.
+        # Validate environment variable name
         if [[ ! "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
             echo "ERROR: Invalid environment variable name:"
             echo "$key"
             return 1
         fi
 
-        # Remove matching surrounding quotes without evaluating
-        # shell expressions inside the value.
+        # Remove matching surrounding quotes.
+        # We intentionally do NOT eval the value.
         if [[ ${#value} -ge 2 ]]; then
             if [[ "${value:0:1}" == '"' && "${value: -1}" == '"' ]]; then
                 value="${value:1:${#value}-2}"
@@ -108,6 +107,8 @@ handle_failure() {
     echo "=========================================="
     echo
 
+    # If the new release was already activated,
+    # restore the previous publish directory.
     if [ "$DEPLOY_SWAPPED" = true ] && [ -d "$OLD_PUBLISH" ]; then
         echo "==> Restoring previous backend release"
 
@@ -129,6 +130,7 @@ handle_failure() {
             -exec chmod 640 {} \;
     fi
 
+    # Restart the previous application if we stopped it.
     if [ "$SERVICE_STOPPED" = true ]; then
         echo "==> Starting previous contact-center service"
 
@@ -189,13 +191,36 @@ echo "==> Resetting repository to origin/main"
 git reset --hard origin/main
 
 # ============================================================
+# .NET TOOL MANIFEST
+# ============================================================
+
+echo "==> Checking .NET tool manifest"
+
+if [ ! -f "$APP_DIR/dotnet-tools.json" ]; then
+    echo "ERROR: dotnet-tools.json was not found:"
+    echo "$APP_DIR/dotnet-tools.json"
+    false
+fi
+
+echo "==> Restoring .NET tools"
+
+cd "$APP_DIR"
+dotnet tool restore
+
+echo "==> Checking dotnet-ef"
+
+dotnet tool run dotnet-ef --version
+
+# ============================================================
 # BACKEND
 # ============================================================
 
 echo "==> Restoring backend dependencies"
+
 dotnet restore "$PROJECT_FILE"
 
 echo "==> Removing temporary publish directory"
+
 rm -rf "$NEW_PUBLISH"
 
 echo "==> Publishing backend to temporary directory"
@@ -269,18 +294,19 @@ SERVICE_STOPPED=true
 
 echo "==> Applying Entity Framework database migrations"
 
-cd "$PROJECT_DIR"
-
-dotnet ef database update \
-    --project "$PROJECT_FILE"
-
+# Run from APP_DIR because dotnet-tools.json is located here.
 cd "$APP_DIR"
+
+dotnet tool run dotnet-ef database update \
+    --project "$PROJECT_FILE"
 
 echo "==> Database migrations completed successfully"
 
 # ============================================================
 # BACKUP CURRENT RELEASE
 # ============================================================
+
+cd "$APP_DIR"
 
 echo "==> Removing older backup"
 
@@ -322,15 +348,22 @@ sudo find "$CURRENT_PUBLISH" \
     -type f \
     -exec chmod 640 {} \;
 
+# ============================================================
+# VERIFY CONFIGURATION PERMISSIONS
+# ============================================================
+
 echo "==> Verifying appsettings permissions"
 
 if [ -f "$CURRENT_PUBLISH/appsettings.Production.json" ]; then
+
     if ! sudo -u www-data test -r \
         "$CURRENT_PUBLISH/appsettings.Production.json"; then
 
         echo "ERROR: www-data cannot read appsettings.Production.json"
         false
     fi
+
+    echo "==> appsettings.Production.json is readable by www-data"
 fi
 
 # ============================================================
@@ -359,11 +392,31 @@ if ! sudo systemctl is-active --quiet "$SERVICE_NAME"; then
     false
 fi
 
+echo "==> Service is active"
+
+# ============================================================
+# VERIFY PORT
+# ============================================================
+
+echo "==> Checking backend port 5000"
+
+if ! ss -lnt \
+    | grep -Fq "127.0.0.1:5000"; then
+
+    echo "ERROR: Nothing is listening on 127.0.0.1:5000"
+
+    show_service_failure
+
+    false
+fi
+
+echo "==> Backend is listening on port 5000"
+
 # ============================================================
 # VERIFY HTTP BACKEND
 # ============================================================
 
-echo "==> Verifying backend responds on 127.0.0.1:5000"
+echo "==> Verifying backend HTTP response"
 
 if ! curl \
     --silent \
@@ -372,15 +425,16 @@ if ! curl \
     --max-time 5 \
     http://127.0.0.1:5000/; then
 
-    echo "ERROR: Backend is running but not responding on port 5000"
+    echo "ERROR: Backend is listening but HTTP request failed"
 
     show_service_failure
 
     false
 fi
 
-echo "==> Backend is responding"
+echo "==> Backend HTTP check passed"
 
+# Deployment is now considered successful.
 SERVICE_STOPPED=false
 DEPLOY_SWAPPED=false
 
