@@ -22,10 +22,7 @@ DEPLOY_SWAPPED=false
 trim() {
     local value="$1"
 
-    # Remove leading whitespace
     value="${value#"${value%%[![:space:]]*}"}"
-
-    # Remove trailing whitespace
     value="${value%"${value##*[![:space:]]}"}"
 
     printf '%s' "$value"
@@ -37,7 +34,7 @@ load_env_file() {
     local value
 
     while IFS= read -r line || [ -n "$line" ]; do
-        # Remove Windows CR if present
+        # Remove Windows CR
         line="${line%$'\r'}"
 
         # Ignore empty lines
@@ -50,6 +47,7 @@ load_env_file() {
             continue
         fi
 
+        # Every environment line must contain =
         if [[ "$line" != *=* ]]; then
             echo "ERROR: Invalid environment line:"
             echo "$line"
@@ -59,7 +57,7 @@ load_env_file() {
         key="$(trim "${line%%=*}")"
         value="$(trim "${line#*=}")"
 
-        # Validate environment variable name
+        # Environment variable names cannot contain dots, spaces, etc.
         if [[ ! "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
             echo "ERROR: Invalid environment variable name:"
             echo "$key"
@@ -67,7 +65,7 @@ load_env_file() {
         fi
 
         # Remove matching surrounding quotes.
-        # We intentionally do NOT eval the value.
+        # Do not eval values because they may contain passwords/special chars.
         if [[ ${#value} -ge 2 ]]; then
             if [[ "${value:0:1}" == '"' && "${value: -1}" == '"' ]]; then
                 value="${value:1:${#value}-2}"
@@ -107,8 +105,7 @@ handle_failure() {
     echo "=========================================="
     echo
 
-    # If the new release was already activated,
-    # restore the previous publish directory.
+    # If the new release was activated, restore the old release.
     if [ "$DEPLOY_SWAPPED" = true ] && [ -d "$OLD_PUBLISH" ]; then
         echo "==> Restoring previous backend release"
 
@@ -130,7 +127,7 @@ handle_failure() {
             -exec chmod 640 {} \;
     fi
 
-    # Restart the previous application if we stopped it.
+    # If we stopped the application, start the previous release again.
     if [ "$SERVICE_STOPPED" = true ]; then
         echo "==> Starting previous contact-center service"
 
@@ -185,9 +182,11 @@ fi
 # ============================================================
 
 echo "==> Fetching latest main from origin"
+
 git fetch origin main
 
 echo "==> Resetting repository to origin/main"
+
 git reset --hard origin/main
 
 # ============================================================
@@ -205,6 +204,7 @@ fi
 echo "==> Restoring .NET tools"
 
 cd "$APP_DIR"
+
 dotnet tool restore
 
 echo "==> Checking dotnet-ef"
@@ -294,7 +294,6 @@ SERVICE_STOPPED=true
 
 echo "==> Applying Entity Framework database migrations"
 
-# Run from APP_DIR because dotnet-tools.json is located here.
 cd "$APP_DIR"
 
 dotnet tool run dotnet-ef database update \
@@ -349,7 +348,7 @@ sudo find "$CURRENT_PUBLISH" \
     -exec chmod 640 {} \;
 
 # ============================================================
-# VERIFY CONFIGURATION PERMISSIONS
+# VERIFY CONFIGURATION
 # ============================================================
 
 echo "==> Verifying appsettings permissions"
@@ -374,65 +373,73 @@ echo "==> Starting contact-center service"
 
 sudo systemctl start "$SERVICE_NAME"
 
-echo "==> Waiting for backend startup"
-
-sleep 5
-
 # ============================================================
-# VERIFY SYSTEMD
+# WAIT FOR BACKEND
 # ============================================================
 
-echo "==> Verifying service is running"
+echo "==> Waiting for backend to become ready"
+
+BACKEND_READY=false
+
+for attempt in {1..30}; do
+
+    # Check whether .NET actually crashed during startup.
+    if ! sudo systemctl is-active --quiet "$SERVICE_NAME"; then
+        echo "ERROR: Contact Center service stopped during startup"
+
+        show_service_failure
+
+        false
+    fi
+
+    # Any HTTP response means Kestrel is running.
+    #
+    # We intentionally do NOT use --fail here because "/" may
+    # legitimately return 404. A 404 still proves that the
+    # ASP.NET server is listening and responding.
+    if curl \
+        --silent \
+        --output /dev/null \
+        --connect-timeout 1 \
+        --max-time 2 \
+        http://127.0.0.1:5000/; then
+
+        BACKEND_READY=true
+        break
+    fi
+
+    echo "==> Backend not ready yet ($attempt/30)"
+
+    sleep 2
+done
+
+# ============================================================
+# VERIFY BACKEND
+# ============================================================
+
+if [ "$BACKEND_READY" != true ]; then
+    echo "ERROR: Backend did not become ready in time"
+
+    show_service_failure
+
+    false
+fi
+
+echo "==> Backend is running and responding"
+
+# ============================================================
+# FINAL SERVICE CHECK
+# ============================================================
 
 if ! sudo systemctl is-active --quiet "$SERVICE_NAME"; then
-    echo "ERROR: Contact Center service failed to stay running"
+    echo "ERROR: Contact Center service is no longer active"
 
     show_service_failure
 
     false
 fi
 
-echo "==> Service is active"
-
-# ============================================================
-# VERIFY PORT
-# ============================================================
-
-echo "==> Checking backend port 5000"
-
-if ! ss -lnt \
-    | grep -Fq "127.0.0.1:5000"; then
-
-    echo "ERROR: Nothing is listening on 127.0.0.1:5000"
-
-    show_service_failure
-
-    false
-fi
-
-echo "==> Backend is listening on port 5000"
-
-# ============================================================
-# VERIFY HTTP BACKEND
-# ============================================================
-
-echo "==> Verifying backend HTTP response"
-
-if ! curl \
-    --silent \
-    --show-error \
-    --output /dev/null \
-    --max-time 5 \
-    http://127.0.0.1:5000/; then
-
-    echo "ERROR: Backend is listening but HTTP request failed"
-
-    show_service_failure
-
-    false
-fi
-
-echo "==> Backend HTTP check passed"
+echo "==> Contact Center service is healthy"
 
 # Deployment is now considered successful.
 SERVICE_STOPPED=false
