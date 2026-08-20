@@ -2,8 +2,10 @@ using ContactCenter.Contracts.Calls;
 using ContactCenter.Controllers;
 using ContactCenter.Data;
 using ContactCenter.Models;
+using ContactCenter.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace ContactCenter.Tests.Controllers;
@@ -171,6 +173,86 @@ public sealed class CallsControllerTests
         Assert.Equal(65, Assert.Single(calls).TalkDurationSeconds);
     }
 
+    [Fact]
+    public async Task GetCalls_RecordingFieldsExposeOnlySafeBasename()
+    {
+        await using var dbContext = CreateDbContext();
+        var call = AddCall(dbContext, "Completed");
+        call.RecordingFileName = "1787084629.36.wav";
+        call.RecordingStartedAt = DateTime.UtcNow.AddMinutes(-1);
+        call.RecordingEndedAt = DateTime.UtcNow;
+        await dbContext.SaveChangesAsync();
+        var controller = new CallsController(dbContext);
+
+        var result = await controller.GetCalls(CancellationToken.None);
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var dto = Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<CallDto>>(ok.Value));
+
+        Assert.True(dto.HasRecording);
+        Assert.Equal("1787084629.36.wav", dto.RecordingFileName);
+        Assert.NotNull(dto.RecordingStartedAt);
+        Assert.NotNull(dto.RecordingEndedAt);
+    }
+
+    [Fact]
+    public async Task GetCalls_UnsafeRecordingName_IsNotExposed()
+    {
+        await using var dbContext = CreateDbContext();
+        var call = AddCall(dbContext, "Completed");
+        call.RecordingFileName = "../secret.wav";
+        await dbContext.SaveChangesAsync();
+        var controller = new CallsController(dbContext);
+
+        var result = await controller.GetCalls(CancellationToken.None);
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var dto = Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<CallDto>>(ok.Value));
+
+        Assert.False(dto.HasRecording);
+        Assert.Null(dto.RecordingFileName);
+    }
+
+    [Fact]
+    public async Task GetRecording_NullFileName_ReturnsNotFound()
+    {
+        await using var dbContext = CreateDbContext();
+        var call = AddCall(dbContext, "Completed");
+        var controller = new CallsController(dbContext);
+
+        var result = await controller.GetRecording(
+            call.Id,
+            new StubRecordingFileService(new RecordingFileResult(
+                RecordingFileStatus.InvalidFileName)),
+            NullLogger<CallsController>.Instance,
+            CancellationToken.None);
+
+        Assert.IsType<NotFoundObjectResult>(result);
+    }
+
+    [Fact]
+    public async Task GetRecording_ExistingFile_ReturnsRangeEnabledWavStream()
+    {
+        await using var dbContext = CreateDbContext();
+        var call = AddCall(dbContext, "Completed");
+        call.RecordingFileName = "1787084629.36.wav";
+        await dbContext.SaveChangesAsync();
+        var controller = new CallsController(dbContext);
+        var stream = new MemoryStream([1, 2, 3]);
+
+        var result = await controller.GetRecording(
+            call.Id,
+            new StubRecordingFileService(new RecordingFileResult(
+                RecordingFileStatus.Found,
+                stream)),
+            NullLogger<CallsController>.Instance,
+            CancellationToken.None);
+
+        var file = Assert.IsType<FileStreamResult>(result);
+        Assert.Equal("audio/wav", file.ContentType);
+        Assert.True(file.EnableRangeProcessing);
+        Assert.Same(stream, file.FileStream);
+        await stream.DisposeAsync();
+    }
+
     private static AppDbContext CreateDbContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -207,5 +289,11 @@ public sealed class CallsControllerTests
     {
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         return Assert.IsType<CallDto>(ok.Value);
+    }
+
+    private sealed class StubRecordingFileService(RecordingFileResult result)
+        : ICallRecordingFileService
+    {
+        public RecordingFileResult OpenRead(string? recordingFileName) => result;
     }
 }

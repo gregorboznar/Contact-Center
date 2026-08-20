@@ -28,6 +28,10 @@ type CallRecord = {
   notes?: string | null
   disposition?: string | null
   talkDurationSeconds?: number | null
+  hasRecording: boolean
+  recordingFileName?: string | null
+  recordingStartedAt?: string | null
+  recordingEndedAt?: string | null
 }
 
 export type {

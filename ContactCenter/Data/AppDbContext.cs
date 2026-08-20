@@ -85,14 +85,20 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.Property(call => call.Disposition)
                 .HasMaxLength(50);
 
+            entity.Property(call => call.AsteriskUniqueId)
+                .HasMaxLength(100);
+
+            entity.Property(call => call.RecordingFileName)
+                .HasMaxLength(255);
+
             entity.Property(call => call.CreatedAt)
                 .HasDefaultValueSql("NOW()");
 
             entity.HasIndex(call => call.Status);
-
             entity.HasIndex(call => call.CreatedAt);
-
             entity.HasIndex(call => call.AgentExtension);
+
+            entity.HasIndex(call => call.AsteriskUniqueId);
         });
 
         builder.Entity<SmsMessage>(entity =>
@@ -181,12 +187,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.HasIndex(sms => sms.IsRead);
 
             entity.HasIndex(sms => new
-                {
-                    sms.ExternalMessageId,
-                    sms.Sender,
-                    sms.ReceivedAt,
-                    sms.Index
-                })
+            {
+                sms.ExternalMessageId,
+                sms.Sender,
+                sms.ReceivedAt,
+                sms.Index
+            })
                 .IsUnique();
         });
     }

@@ -15,5 +15,9 @@ public sealed record CallDto(
     DateTime? EndedAt,
     string? Notes,
     string? Disposition,
-    long? TalkDurationSeconds
+    long? TalkDurationSeconds,
+    bool HasRecording,
+    string? RecordingFileName,
+    DateTime? RecordingStartedAt,
+    DateTime? RecordingEndedAt
 );

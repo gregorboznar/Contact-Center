@@ -7,6 +7,7 @@ PROJECT_FILE="$PROJECT_DIR/ContactCenter.csproj"
 
 SERVICE_NAME="contact-center"
 ENV_FILE="/etc/contact-center/contact-center.env"
+RECORDING_DIR="/var/spool/asterisk/monitor/contactcenter"
 
 CURRENT_PUBLISH="$APP_DIR/publish"
 NEW_PUBLISH="$APP_DIR/publish-new"
@@ -277,6 +278,44 @@ echo "==> Loading production environment for deployment commands"
 load_env_file < <(sudo cat "$ENV_FILE")
 
 export ASPNETCORE_ENVIRONMENT=Production
+
+# ============================================================
+# ASTERISK RECORDING ACCESS
+# ============================================================
+
+echo "==> Configuring read-only recording access for www-data"
+
+if ! command -v setfacl >/dev/null 2>&1; then
+    echo "ERROR: setfacl is required to grant scoped recording access."
+    echo "Install the acl package before deploying."
+    false
+fi
+
+if ! sudo test -d "$RECORDING_DIR"; then
+    echo "ERROR: Asterisk recording directory does not exist:"
+    echo "$RECORDING_DIR"
+    false
+fi
+
+sudo setfacl -m u:www-data:x /var/spool/asterisk
+sudo setfacl -m u:www-data:x /var/spool/asterisk/monitor
+sudo find "$RECORDING_DIR" \
+    -type d \
+    -exec setfacl -m u:www-data:rx {} \;
+sudo find "$RECORDING_DIR" \
+    -type f \
+    -name '*.wav' \
+    -exec setfacl -m u:www-data:r-- {} \;
+sudo setfacl -m d:u:www-data:r-x "$RECORDING_DIR"
+
+if ! sudo -u www-data test -r "$RECORDING_DIR" ||
+   ! sudo -u www-data test -x "$RECORDING_DIR"; then
+    echo "ERROR: www-data cannot read and traverse the recording directory:"
+    echo "$RECORDING_DIR"
+    false
+fi
+
+echo "==> Recording directory is readable by www-data"
 
 # ============================================================
 # STOP APPLICATION

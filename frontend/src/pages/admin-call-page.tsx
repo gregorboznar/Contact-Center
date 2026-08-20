@@ -1,14 +1,23 @@
 import { useCallback, useEffect, useState } from "react"
+import { LoaderCircleIcon, PlayCircleIcon } from "lucide-react"
 
 import { api, getApiErrorMessage } from "@/api"
 import { BrowserPhone } from "@/components/calls/browser-phone"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardContent,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import type { CallRecord } from "@/types/calls"
 import { useBrowserPhone } from "@/providers/browser-phone-provider"
 
@@ -39,6 +48,19 @@ function formatDuration(totalSeconds?: number | null) {
     .join(":")
 }
 
+function getRecordingDuration(call: CallRecord) {
+  if (call.recordingStartedAt && call.recordingEndedAt) {
+    const startedAt = new Date(call.recordingStartedAt).getTime()
+    const endedAt = new Date(call.recordingEndedAt).getTime()
+
+    if (!Number.isNaN(startedAt) && !Number.isNaN(endedAt)) {
+      return Math.max(0, Math.floor((endedAt - startedAt) / 1000))
+    }
+  }
+
+  return call.talkDurationSeconds
+}
+
 function getStatusClasses(status: string) {
   switch (status) {
     case "Connected":
@@ -66,6 +88,11 @@ function AdminCallPage() {
   const [calls, setCalls] = useState<CallRecord[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [historyError, setHistoryError] = useState("")
+  const [selectedRecording, setSelectedRecording] =
+    useState<CallRecord | null>(null)
+  const [recordingUrl, setRecordingUrl] = useState("")
+  const [recordingError, setRecordingError] = useState("")
+  const [isRecordingLoading, setIsRecordingLoading] = useState(false)
 
   const loadCalls = useCallback(async () => {
     try {
@@ -83,6 +110,61 @@ function AdminCallPage() {
     const timeoutId = window.setTimeout(() => void loadCalls(), 0)
     return () => window.clearTimeout(timeoutId)
   }, [callHistoryRevision, loadCalls])
+
+  useEffect(() => {
+    if (!selectedRecording) {
+      return
+    }
+
+    const abortController = new AbortController()
+    let objectUrl = ""
+
+    void api
+      .get<Blob>(`/calls/${selectedRecording.id}/recording`, {
+        responseType: "blob",
+        signal: abortController.signal,
+      })
+      .then(({ data }) => {
+        objectUrl = URL.createObjectURL(data)
+        setRecordingUrl(objectUrl)
+      })
+      .catch((error) => {
+        if (abortController.signal.aborted) {
+          return
+        }
+
+        setRecordingError(
+          getApiErrorMessage(error, "The recording could not be loaded."),
+        )
+      })
+      .finally(() => {
+        if (!abortController.signal.aborted) {
+          setIsRecordingLoading(false)
+        }
+      })
+
+    return () => {
+      abortController.abort()
+
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl)
+      }
+    }
+  }, [selectedRecording])
+
+  function openRecording(call: CallRecord) {
+    setRecordingUrl("")
+    setRecordingError("")
+    setIsRecordingLoading(true)
+    setSelectedRecording(call)
+  }
+
+  function closeRecording() {
+    setSelectedRecording(null)
+    setRecordingUrl("")
+    setRecordingError("")
+    setIsRecordingLoading(false)
+  }
 
   return (
     <div className="min-h-full bg-muted/30 p-6 lg:p-8">
@@ -143,6 +225,9 @@ function AdminCallPage() {
                       <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                         Disposition
                       </th>
+                      <th className="px-6 py-3 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        Recording
+                      </th>
                     </tr>
                   </thead>
 
@@ -150,7 +235,7 @@ function AdminCallPage() {
                     {isLoading ? (
                       <tr>
                         <td
-                          colSpan={8}
+                          colSpan={9}
                           className="px-6 py-12 text-center text-sm text-muted-foreground"
                         >
                           Loading call history...
@@ -159,7 +244,7 @@ function AdminCallPage() {
                     ) : calls.length === 0 ? (
                       <tr>
                         <td
-                          colSpan={8}
+                          colSpan={9}
                           className="px-6 py-12 text-center text-sm text-muted-foreground"
                         >
                           No calls have been placed yet.
@@ -199,6 +284,21 @@ function AdminCallPage() {
                           <td className="whitespace-nowrap px-6 py-4 text-sm text-muted-foreground">
                             {call.disposition ?? "—"}
                           </td>
+                          <td className="whitespace-nowrap px-6 py-4 text-sm">
+                            {call.hasRecording ? (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => openRecording(call)}
+                              >
+                                <PlayCircleIcon />
+                                Play recording
+                              </Button>
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </td>
                         </tr>
                       ))
                     )}
@@ -209,6 +309,82 @@ function AdminCallPage() {
           </Card>
         </div>
       </div>
+
+      <Dialog
+        open={selectedRecording !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            closeRecording()
+          }
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>Call recording</DialogTitle>
+            <DialogDescription>
+              Listen to the selected call through the authenticated API.
+            </DialogDescription>
+          </DialogHeader>
+
+          {selectedRecording ? (
+            <div className="mt-5 space-y-5">
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 rounded-xl border bg-muted/30 p-4 text-sm">
+                <div>
+                  <dt className="text-muted-foreground">Caller</dt>
+                  <dd className="mt-1 font-medium text-foreground">
+                    {selectedRecording.phoneNumber}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Direction</dt>
+                  <dd className="mt-1 font-medium text-foreground">
+                    {selectedRecording.direction}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Recorded</dt>
+                  <dd className="mt-1 font-medium text-foreground">
+                    {formatDateTime(
+                      selectedRecording.recordingStartedAt ??
+                        selectedRecording.startedAt ??
+                        selectedRecording.createdAt,
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Duration</dt>
+                  <dd className="mt-1 font-mono font-medium text-foreground">
+                    {formatDuration(getRecordingDuration(selectedRecording))}
+                  </dd>
+                </div>
+              </dl>
+
+              {isRecordingLoading ? (
+                <div className="flex items-center justify-center gap-2 rounded-xl border p-8 text-sm text-muted-foreground">
+                  <LoaderCircleIcon className="size-4 animate-spin" />
+                  Loading recording...
+                </div>
+              ) : recordingError ? (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+                >
+                  {recordingError}
+                </div>
+              ) : recordingUrl ? (
+                <audio
+                  className="w-full"
+                  controls
+                  preload="metadata"
+                  src={recordingUrl}
+                >
+                  Your browser does not support audio playback.
+                </audio>
+              ) : null}
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

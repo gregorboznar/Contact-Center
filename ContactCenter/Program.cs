@@ -41,6 +41,9 @@ builder.Services
 
 builder.Services.AddScoped<IJwtTokenService, JwtTokenService>();
 builder.Services.AddScoped<IAsteriskAmiService, AsteriskAmiService>();
+builder.Services.AddScoped<AsteriskCallCorrelationService>();
+builder.Services.AddSingleton<ICallRecordingFileService, CallRecordingFileService>();
+builder.Services.AddHostedService<AsteriskAmiEventListenerService>();
 builder.Services.AddSingleton<YeastarSmsListenerService>();
 builder.Services.AddSingleton<IYeastarSmsCommandSender>(serviceProvider =>
     serviceProvider.GetRequiredService<YeastarSmsListenerService>());

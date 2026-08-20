@@ -2,6 +2,7 @@ using System.Text;
 using ContactCenter.Contracts.Calls;
 using ContactCenter.Data;
 using ContactCenter.Models;
+using ContactCenter.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -64,6 +65,42 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
             .ToListAsync(cancellationToken);
 
         return Ok(calls.Select(ToDto).ToList());
+    }
+
+    [HttpGet("{id:guid}/recording")]
+    public async Task<IActionResult> GetRecording(
+        Guid id,
+        [FromServices] ICallRecordingFileService recordingFileService,
+        [FromServices] ILogger<CallsController> logger,
+        CancellationToken cancellationToken)
+    {
+        var call = await dbContext.Calls
+            .AsNoTracking()
+            .SingleOrDefaultAsync(call => call.Id == id, cancellationToken);
+
+        if (call is null)
+        {
+            return RecordingNotFound();
+        }
+
+        var recording = recordingFileService.OpenRead(call.RecordingFileName);
+
+        if (recording.Status != RecordingFileStatus.Found || recording.Stream is null)
+        {
+            logger.LogWarning(
+                "Call recording missing or unavailable. CallId: {CallId}, RecordingFileName: {RecordingFileName}, Status: {RecordingFileStatus}",
+                call.Id,
+                SafeLogFileName(call.RecordingFileName),
+                recording.Status);
+            return RecordingNotFound();
+        }
+
+        logger.LogInformation(
+            "Call recording found and streaming. CallId: {CallId}, RecordingFileName: {RecordingFileName}",
+            call.Id,
+            call.RecordingFileName);
+
+        return File(recording.Stream, "audio/wav", enableRangeProcessing: true);
     }
 
     [HttpPost("start-log")]
@@ -347,6 +384,11 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
                 (long)(call.EndedAt.Value - call.AnsweredAt.Value).TotalSeconds);
         }
 
+        var safeRecordingFileName = CallRecordingFileService.IsSafeRecordingFileName(
+            call.RecordingFileName)
+            ? call.RecordingFileName
+            : null;
+
         return new CallDto(
             call.Id,
             call.AgentExtension,
@@ -362,6 +404,22 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
             call.EndedAt,
             call.Notes,
             call.Disposition,
-            talkDurationSeconds);
+            talkDurationSeconds,
+            safeRecordingFileName is not null,
+            safeRecordingFileName,
+            call.RecordingStartedAt,
+            call.RecordingEndedAt);
     }
+
+    private static NotFoundObjectResult RecordingNotFound() => new(new ProblemDetails
+    {
+        Title = "Recording not found",
+        Detail = "A recording is not available for the requested call.",
+        Status = StatusCodes.Status404NotFound
+    });
+
+    private static string SafeLogFileName(string? recordingFileName) =>
+        CallRecordingFileService.IsSafeRecordingFileName(recordingFileName)
+            ? recordingFileName!
+            : "invalid-or-missing";
 }

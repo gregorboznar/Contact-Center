@@ -39,6 +39,10 @@ namespace ContactCenter.Migrations
                     b.Property<string>("AsteriskResponse")
                         .HasColumnType("text");
 
+                    b.Property<string>("AsteriskUniqueId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
                     b.Property<DateTime>("CreatedAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -74,6 +78,16 @@ namespace ContactCenter.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
 
+                    b.Property<DateTime?>("RecordingEndedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RecordingFileName")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<DateTime?>("RecordingStartedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTime?>("RingingAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -90,6 +104,8 @@ namespace ContactCenter.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("AgentExtension");
+
+                    b.HasIndex("AsteriskUniqueId");
 
                     b.HasIndex("CreatedAt");
 
