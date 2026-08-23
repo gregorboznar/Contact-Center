@@ -209,6 +209,16 @@ public sealed class AsteriskCallCorrelationService(
             call.RecordingEndedAt = observedAt;
             changed = true;
         }
+        if (message.EventName == "Hangup" && call.RecordingStartedAt is not null && call.RecordingEndedAt is null && string.Equals(message["Uniqueid"], call.AsteriskUniqueId, StringComparison.Ordinal))
+        {
+            call.RecordingEndedAt = observedAt;
+            changed = true;
+
+            logger.LogInformation(
+                "Finalized call recording from Hangup fallback. CallId: {CallId}, AsteriskId: {AsteriskId}",
+                call.Id,
+                call.AsteriskUniqueId);
+        }
 
         if (changed || dbContext.ChangeTracker.HasChanges())
         {
