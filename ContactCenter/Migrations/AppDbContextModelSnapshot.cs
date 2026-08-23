@@ -114,6 +114,64 @@ namespace ContactCenter.Migrations
                     b.ToTable("Calls", (string)null);
                 });
 
+            modelBuilder.Entity("ContactCenter.Models.CallTranscription", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("AttemptCount")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("CallId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.Property<string>("ErrorMessage")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Language")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime?>("StartedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("Pending");
+
+                    b.Property<string>("Text")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CallId")
+                        .IsUnique();
+
+                    b.HasIndex("Status", "CreatedAt");
+
+                    b.ToTable("CallTranscriptions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CallTranscriptions_Status", "\"Status\" IN ('Pending', 'Processing', 'Completed', 'Failed', 'NoAudio')");
+                        });
+                });
+
             modelBuilder.Entity("ContactCenter.Models.InboundSmsMessage", b =>
                 {
                     b.Property<Guid>("Id")
@@ -496,6 +554,17 @@ namespace ContactCenter.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("ContactCenter.Models.CallTranscription", b =>
+                {
+                    b.HasOne("ContactCenter.Models.Call", "Call")
+                        .WithOne("Transcription")
+                        .HasForeignKey("ContactCenter.Models.CallTranscription", "CallId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Call");
+                });
+
             modelBuilder.Entity("ContactCenter.Models.RefreshToken", b =>
                 {
                     b.HasOne("ContactCenter.Models.User", "User")
@@ -556,6 +625,11 @@ namespace ContactCenter.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("ContactCenter.Models.Call", b =>
+                {
+                    b.Navigation("Transcription");
                 });
 #pragma warning restore 612, 618
         }

@@ -12,6 +12,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<Call> Calls => Set<Call>();
 
+    public DbSet<CallTranscription> CallTranscriptions => Set<CallTranscription>();
+
     public DbSet<SmsMessage> SmsMessages => Set<SmsMessage>();
 
     public DbSet<InboundSmsMessage> InboundSmsMessages => Set<InboundSmsMessage>();
@@ -99,6 +101,51 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
             entity.HasIndex(call => call.AgentExtension);
 
             entity.HasIndex(call => call.AsteriskUniqueId);
+        });
+
+        builder.Entity<CallTranscription>(entity =>
+        {
+            entity.ToTable("CallTranscriptions", table =>
+                table.HasCheckConstraint(
+                    "CK_CallTranscriptions_Status",
+                    "\"Status\" IN ('Pending', 'Processing', 'Completed', 'Failed', 'NoAudio')"));
+
+            entity.HasKey(transcription => transcription.Id);
+
+            entity.Property(transcription => transcription.Status)
+                .HasMaxLength(20)
+                .HasDefaultValue(CallTranscriptionStatuses.Pending)
+                .IsRequired();
+
+            entity.Property(transcription => transcription.Text)
+                .HasColumnType("text");
+
+            entity.Property(transcription => transcription.Provider)
+                .HasMaxLength(100)
+                .IsRequired();
+
+            entity.Property(transcription => transcription.Language)
+                .HasMaxLength(20);
+
+            entity.Property(transcription => transcription.ErrorMessage)
+                .HasColumnType("text");
+
+            entity.Property(transcription => transcription.CreatedAt)
+                .HasDefaultValueSql("NOW()");
+
+            entity.HasIndex(transcription => transcription.CallId)
+                .IsUnique();
+
+            entity.HasIndex(transcription => new
+            {
+                transcription.Status,
+                transcription.CreatedAt
+            });
+
+            entity.HasOne(transcription => transcription.Call)
+                .WithOne(call => call.Transcription)
+                .HasForeignKey<CallTranscription>(transcription => transcription.CallId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         builder.Entity<SmsMessage>(entity =>

@@ -1,11 +1,13 @@
 using System.Text;
 using ContactCenter.Contracts.Calls;
+using ContactCenter.Configuration;
 using ContactCenter.Data;
 using ContactCenter.Models;
 using ContactCenter.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace ContactCenter.Controllers;
 
@@ -60,11 +62,137 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
     {
         var calls = await dbContext.Calls
             .AsNoTracking()
+            .Include(call => call.Transcription)
             .OrderByDescending(call => call.CreatedAt)
             .Take(100)
             .ToListAsync(cancellationToken);
 
         return Ok(calls.Select(ToDto).ToList());
+    }
+
+    [HttpGet("{id:guid}/transcription")]
+    public async Task<ActionResult<CallTranscriptionDto>> GetTranscription(
+        Guid id,
+        CancellationToken cancellationToken)
+    {
+        var callExists = await dbContext.Calls
+            .AsNoTracking()
+            .AnyAsync(call => call.Id == id, cancellationToken);
+
+        if (!callExists)
+        {
+            return CallNotFound();
+        }
+
+        var transcription = await dbContext.CallTranscriptions
+            .AsNoTracking()
+            .SingleOrDefaultAsync(
+                candidate => candidate.CallId == id,
+                cancellationToken);
+
+        if (transcription is null)
+        {
+            return NotFound(new ProblemDetails
+            {
+                Title = "Transcription not found",
+                Detail = "A transcription has not been queued for the requested call.",
+                Status = StatusCodes.Status404NotFound
+            });
+        }
+
+        return Ok(CallTranscriptionDto.FromEntity(transcription));
+    }
+
+    [HttpPost("{id:guid}/transcription")]
+    public async Task<ActionResult<CallTranscriptionDto>> QueueTranscription(
+        Guid id,
+        [FromServices] IOptions<TranscriptionOptions> options,
+        CancellationToken cancellationToken)
+    {
+        if (!options.Value.Enabled)
+        {
+            return StatusCode(
+                StatusCodes.Status503ServiceUnavailable,
+                new ProblemDetails
+                {
+                    Title = "Transcription unavailable",
+                    Detail = "Call transcription is disabled in this environment.",
+                    Status = StatusCodes.Status503ServiceUnavailable
+                });
+        }
+
+        var call = await dbContext.Calls
+            .Include(candidate => candidate.Transcription)
+            .SingleOrDefaultAsync(candidate => candidate.Id == id, cancellationToken);
+
+        if (call is null)
+        {
+            return CallNotFound();
+        }
+
+        if (string.IsNullOrWhiteSpace(call.RecordingFileName) ||
+            call.RecordingEndedAt is null)
+        {
+            return Conflict(new ProblemDetails
+            {
+                Title = "Recording is not ready",
+                Detail = "The call recording must be finalized before it can be transcribed.",
+                Status = StatusCodes.Status409Conflict
+            });
+        }
+
+        var transcription = call.Transcription;
+        var created = transcription is null;
+
+        if (transcription is null)
+        {
+            transcription = new CallTranscription
+            {
+                CallId = call.Id,
+                Status = CallTranscriptionStatuses.Pending,
+                Provider = ParakeetTranscriptionProvider.Name,
+                CreatedAt = DateTime.UtcNow
+            };
+            call.Transcription = transcription;
+            dbContext.CallTranscriptions.Add(transcription);
+        }
+        else if (transcription.Status == CallTranscriptionStatuses.Failed)
+        {
+            transcription.Status = CallTranscriptionStatuses.Pending;
+            transcription.Text = null;
+            transcription.ErrorMessage = null;
+            transcription.StartedAt = null;
+            transcription.CompletedAt = null;
+        }
+        else
+        {
+            return Ok(CallTranscriptionDto.FromEntity(transcription));
+        }
+
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException) when (created)
+        {
+            dbContext.ChangeTracker.Clear();
+            var concurrentlyQueued = await dbContext.CallTranscriptions
+                .AsNoTracking()
+                .SingleOrDefaultAsync(
+                    transcription => transcription.CallId == id,
+                    cancellationToken);
+
+            if (concurrentlyQueued is null)
+            {
+                throw;
+            }
+
+            return Ok(CallTranscriptionDto.FromEntity(concurrentlyQueued));
+        }
+
+        var dto = CallTranscriptionDto.FromEntity(transcription);
+
+        return Accepted($"/api/calls/{id}/transcription", dto);
     }
 
     [HttpGet("{id:guid}/recording")]
@@ -187,6 +315,7 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
         }
 
         var call = await dbContext.Calls
+            .Include(call => call.Transcription)
             .SingleOrDefaultAsync(call => call.Id == id, cancellationToken);
 
         if (call is null)
@@ -275,6 +404,7 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
         }
 
         var call = await dbContext.Calls
+            .Include(call => call.Transcription)
             .SingleOrDefaultAsync(call => call.Id == id, cancellationToken);
 
         if (call is null)
@@ -408,13 +538,23 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
             safeRecordingFileName is not null,
             safeRecordingFileName,
             call.RecordingStartedAt,
-            call.RecordingEndedAt);
+            call.RecordingEndedAt,
+            call.Transcription is null
+                ? null
+                : CallTranscriptionDto.FromEntity(call.Transcription));
     }
 
     private static NotFoundObjectResult RecordingNotFound() => new(new ProblemDetails
     {
         Title = "Recording not found",
         Detail = "A recording is not available for the requested call.",
+        Status = StatusCodes.Status404NotFound
+    });
+
+    private static NotFoundObjectResult CallNotFound() => new(new ProblemDetails
+    {
+        Title = "Call not found",
+        Detail = "The requested call log does not exist.",
         Status = StatusCodes.Status404NotFound
     });
 

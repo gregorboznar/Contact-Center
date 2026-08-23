@@ -123,7 +123,8 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
     (activeCall !== null &&
       ["Calling", "Ringing", "Connected", "OnHold"].includes(activeCall.status))
   const hasPersistentCallBar =
-    activeCall?.status === "Connected" || activeCall?.status === "OnHold"
+    activeCall !== null &&
+    ["Calling", "Ringing", "Connected", "OnHold"].includes(activeCall.status)
 
   function setActiveCall(call: ActiveCallView | null) {
     activeCallRef.current = call

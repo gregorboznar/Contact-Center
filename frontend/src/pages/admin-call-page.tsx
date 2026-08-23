@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from "react"
-import { LoaderCircleIcon, PlayCircleIcon } from "lucide-react"
+import {
+  CopyIcon,
+  FileAudioIcon,
+  LoaderCircleIcon,
+  PlayCircleIcon,
+  RefreshCwIcon,
+} from "lucide-react"
 
 import { api, getApiErrorMessage } from "@/api"
 import { BrowserPhone } from "@/components/calls/browser-phone"
@@ -14,11 +20,10 @@ import {
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import type { CallRecord } from "@/types/calls"
+import type { CallRecord, CallTranscription } from "@/types/calls"
 import { useBrowserPhone } from "@/providers/browser-phone-provider"
 
 const dateTimeFormatter = new Intl.DateTimeFormat("sl-SI", {
@@ -93,6 +98,10 @@ function AdminCallPage() {
   const [recordingUrl, setRecordingUrl] = useState("")
   const [recordingError, setRecordingError] = useState("")
   const [isRecordingLoading, setIsRecordingLoading] = useState(false)
+  const [isTranscriptionActionLoading, setIsTranscriptionActionLoading] =
+    useState(false)
+  const [transcriptionActionError, setTranscriptionActionError] = useState("")
+  const [isTranscriptCopied, setIsTranscriptCopied] = useState(false)
 
   const loadCalls = useCallback(async () => {
     try {
@@ -152,10 +161,83 @@ function AdminCallPage() {
     }
   }, [selectedRecording])
 
+  const updateTranscription = useCallback(
+    (callId: string, transcription: CallTranscription) => {
+      setCalls((current) =>
+        current.map((call) =>
+          call.id === callId ? { ...call, transcription } : call,
+        ),
+      )
+      setSelectedRecording((current) =>
+        current?.id === callId ? { ...current, transcription } : current,
+      )
+    },
+    [],
+  )
+
+  const selectedRecordingId = selectedRecording?.id
+  const selectedTranscriptionStatus = selectedRecording?.transcription?.status
+
+  useEffect(() => {
+    if (
+      !selectedRecordingId ||
+      (selectedTranscriptionStatus !== "Pending" &&
+        selectedTranscriptionStatus !== "Processing")
+    ) {
+      return
+    }
+
+    const abortController = new AbortController()
+    let timeoutId: number | undefined
+
+    const poll = async () => {
+      try {
+        const { data } = await api.get<CallTranscription>(
+          `/calls/${selectedRecordingId}/transcription`,
+          { signal: abortController.signal },
+        )
+
+        if (!abortController.signal.aborted) {
+          updateTranscription(selectedRecordingId, data)
+
+          if (data.status === "Pending" || data.status === "Processing") {
+            timeoutId = window.setTimeout(() => void poll(), 2000)
+          }
+        }
+      } catch (error) {
+        if (!abortController.signal.aborted) {
+          setTranscriptionActionError(
+            getApiErrorMessage(
+              error,
+              "Unable to refresh the transcription status.",
+            ),
+          )
+          timeoutId = window.setTimeout(() => void poll(), 5000)
+        }
+      }
+    }
+
+    timeoutId = window.setTimeout(() => void poll(), 2000)
+
+    return () => {
+      abortController.abort()
+
+      if (timeoutId !== undefined) {
+        window.clearTimeout(timeoutId)
+      }
+    }
+  }, [
+    selectedRecordingId,
+    selectedTranscriptionStatus,
+    updateTranscription,
+  ])
+
   function openRecording(call: CallRecord) {
     setRecordingUrl("")
     setRecordingError("")
     setIsRecordingLoading(true)
+    setTranscriptionActionError("")
+    setIsTranscriptCopied(false)
     setSelectedRecording(call)
   }
 
@@ -164,6 +246,49 @@ function AdminCallPage() {
     setRecordingUrl("")
     setRecordingError("")
     setIsRecordingLoading(false)
+    setIsTranscriptionActionLoading(false)
+    setTranscriptionActionError("")
+    setIsTranscriptCopied(false)
+  }
+
+  async function queueTranscription() {
+    if (!selectedRecording) {
+      return
+    }
+
+    setIsTranscriptionActionLoading(true)
+    setTranscriptionActionError("")
+
+    try {
+      const { data } = await api.post<CallTranscription>(
+        `/calls/${selectedRecording.id}/transcription`,
+      )
+      updateTranscription(selectedRecording.id, data)
+    } catch (error) {
+      setTranscriptionActionError(
+        getApiErrorMessage(error, "Unable to queue the transcription."),
+      )
+    } finally {
+      setIsTranscriptionActionLoading(false)
+    }
+  }
+
+  async function copyTranscript() {
+    const text = selectedRecording?.transcription?.text
+
+    if (!text) {
+      return
+    }
+
+    try {
+      await navigator.clipboard.writeText(text)
+      setIsTranscriptCopied(true)
+      window.setTimeout(() => setIsTranscriptCopied(false), 2000)
+    } catch (error) {
+      setTranscriptionActionError(
+        getApiErrorMessage(error, "Unable to copy the transcript."),
+      )
+    }
   }
 
   return (
@@ -318,12 +443,9 @@ function AdminCallPage() {
           }
         }}
       >
-        <DialogContent className="max-w-lg">
+        <DialogContent className="max-h-[85vh] max-w-2xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Call recording</DialogTitle>
-            <DialogDescription>
-              Listen to the selected call through the authenticated API.
-            </DialogDescription>
           </DialogHeader>
 
           {selectedRecording ? (
@@ -381,6 +503,106 @@ function AdminCallPage() {
                   Your browser does not support audio playback.
                 </audio>
               ) : null}
+
+              <div className="space-y-3 border-t pt-5">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-semibold text-foreground">Transcript</h3>
+                    <p className="text-xs text-muted-foreground">
+                      Generated after the recording is finalized.
+                    </p>
+                  </div>
+
+                  {selectedRecording.transcription?.status === "Completed" &&
+                  selectedRecording.transcription.text ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void copyTranscript()}
+                    >
+                      <CopyIcon />
+                      {isTranscriptCopied ? "Copied" : "Copy"}
+                    </Button>
+                  ) : null}
+                </div>
+
+                {!selectedRecording.transcription ? (
+                  selectedRecording.recordingEndedAt ? (
+                    <div className="rounded-xl border bg-muted/20 p-4">
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => void queueTranscription()}
+                        disabled={isTranscriptionActionLoading}
+                      >
+                        {isTranscriptionActionLoading ? (
+                          <LoaderCircleIcon className="animate-spin" />
+                        ) : (
+                          <FileAudioIcon />
+                        )}
+                        Transcribe
+                      </Button>
+                    </div>
+                  ) : (
+                    <p className="rounded-xl border bg-muted/20 p-4 text-sm text-muted-foreground">
+                      Waiting for the recording to finish.
+                    </p>
+                  )
+                ) : selectedRecording.transcription.status === "Pending" ? (
+                  <div className="flex items-center gap-2 rounded-xl border bg-muted/20 p-4 text-sm text-muted-foreground">
+                    <LoaderCircleIcon className="size-4 animate-spin" />
+                    Waiting for transcription
+                  </div>
+                ) : selectedRecording.transcription.status === "Processing" ? (
+                  <div className="flex items-center gap-2 rounded-xl border bg-muted/20 p-4 text-sm text-muted-foreground">
+                    <LoaderCircleIcon className="size-4 animate-spin" />
+                    Transcribing...
+                  </div>
+                ) : selectedRecording.transcription.status === "Completed" ? (
+                  <div className="max-h-80 overflow-y-auto whitespace-pre-wrap rounded-xl border bg-muted/20 p-4 text-sm leading-6 text-foreground">
+                    {selectedRecording.transcription.text}
+                  </div>
+                ) : selectedRecording.transcription.status === "Failed" ? (
+                  <div className="space-y-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                    <div>
+                      <p className="font-medium">Transcription failed</p>
+                      {selectedRecording.transcription.errorMessage ? (
+                        <p className="mt-1 text-xs">
+                          {selectedRecording.transcription.errorMessage}
+                        </p>
+                      ) : null}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void queueTranscription()}
+                      disabled={isTranscriptionActionLoading}
+                    >
+                      {isTranscriptionActionLoading ? (
+                        <LoaderCircleIcon className="animate-spin" />
+                      ) : (
+                        <RefreshCwIcon />
+                      )}
+                      Retry
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="rounded-xl border bg-muted/20 p-4 text-sm text-muted-foreground">
+                    No speech/audio available
+                  </p>
+                )}
+
+                {transcriptionActionError ? (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
+                  >
+                    {transcriptionActionError}
+                  </div>
+                ) : null}
+              </div>
             </div>
           ) : null}
         </DialogContent>

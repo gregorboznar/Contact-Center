@@ -1,11 +1,14 @@
 using ContactCenter.Contracts.Calls;
+using ContactCenter.Configuration;
 using ContactCenter.Controllers;
 using ContactCenter.Data;
 using ContactCenter.Models;
 using ContactCenter.Services;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace ContactCenter.Tests.Controllers;
@@ -212,6 +215,157 @@ public sealed class CallsControllerTests
     }
 
     [Fact]
+    public async Task GetCalls_IncludesTranscription()
+    {
+        await using var dbContext = CreateDbContext();
+        var call = AddCall(dbContext, "Completed");
+        dbContext.CallTranscriptions.Add(new CallTranscription
+        {
+            CallId = call.Id,
+            Status = CallTranscriptionStatuses.Completed,
+            Text = "Test transcript",
+            Provider = ParakeetTranscriptionProvider.Name,
+            AttemptCount = 1
+        });
+        await dbContext.SaveChangesAsync();
+        var controller = new CallsController(dbContext);
+
+        var result = await controller.GetCalls(CancellationToken.None);
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        var dto = Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<CallDto>>(ok.Value));
+
+        Assert.NotNull(dto.Transcription);
+        Assert.Equal(CallTranscriptionStatuses.Completed, dto.Transcription.Status);
+        Assert.Equal("Test transcript", dto.Transcription.Text);
+    }
+
+    [Fact]
+    public async Task GetTranscription_MissingTranscription_ReturnsNotFound()
+    {
+        await using var dbContext = CreateDbContext();
+        var call = AddCall(dbContext, "Completed");
+        var controller = new CallsController(dbContext);
+
+        var result = await controller.GetTranscription(call.Id, CancellationToken.None);
+
+        Assert.IsType<NotFoundObjectResult>(result.Result);
+    }
+
+    [Fact]
+    public async Task QueueTranscription_Disabled_ReturnsServiceUnavailable()
+    {
+        await using var dbContext = CreateDbContext();
+        var call = AddCall(dbContext, "Completed");
+        var controller = new CallsController(dbContext);
+
+        var result = await controller.QueueTranscription(
+            call.Id,
+            TranscriptionOptions(enabled: false),
+            CancellationToken.None);
+
+        var unavailable = Assert.IsType<ObjectResult>(result.Result);
+        Assert.Equal(StatusCodes.Status503ServiceUnavailable, unavailable.StatusCode);
+    }
+
+    [Fact]
+    public async Task QueueTranscription_RecordingNotFinalized_ReturnsConflict()
+    {
+        await using var dbContext = CreateDbContext();
+        var call = AddCall(dbContext, "Completed");
+        var controller = new CallsController(dbContext);
+
+        var result = await controller.QueueTranscription(
+            call.Id,
+            TranscriptionOptions(enabled: true),
+            CancellationToken.None);
+
+        Assert.IsType<ConflictObjectResult>(result.Result);
+    }
+
+    [Fact]
+    public async Task QueueTranscription_Missing_CreatesPendingTranscription()
+    {
+        await using var dbContext = CreateDbContext();
+        var call = AddCall(dbContext, "Completed");
+        call.RecordingFileName = "call.wav";
+        call.RecordingEndedAt = DateTime.UtcNow;
+        await dbContext.SaveChangesAsync();
+        var controller = new CallsController(dbContext);
+
+        var result = await controller.QueueTranscription(
+            call.Id,
+            TranscriptionOptions(enabled: true),
+            CancellationToken.None);
+
+        var accepted = Assert.IsType<AcceptedResult>(result.Result);
+        var dto = Assert.IsType<CallTranscriptionDto>(accepted.Value);
+        Assert.Equal(CallTranscriptionStatuses.Pending, dto.Status);
+        Assert.Equal(0, dto.AttemptCount);
+        Assert.Equal(1, await dbContext.CallTranscriptions.CountAsync());
+    }
+
+    [Fact]
+    public async Task QueueTranscription_Failed_ResetsForRetryWithoutIncrementingAttempt()
+    {
+        await using var dbContext = CreateDbContext();
+        var call = AddCall(dbContext, "Completed");
+        call.RecordingFileName = "call.wav";
+        call.RecordingEndedAt = DateTime.UtcNow;
+        call.Transcription = new CallTranscription
+        {
+            CallId = call.Id,
+            Status = CallTranscriptionStatuses.Failed,
+            Provider = ParakeetTranscriptionProvider.Name,
+            AttemptCount = 2,
+            ErrorMessage = "Previous failure",
+            StartedAt = DateTime.UtcNow.AddMinutes(-2),
+            CompletedAt = DateTime.UtcNow.AddMinutes(-1)
+        };
+        dbContext.CallTranscriptions.Add(call.Transcription);
+        await dbContext.SaveChangesAsync();
+        var controller = new CallsController(dbContext);
+
+        var result = await controller.QueueTranscription(
+            call.Id,
+            TranscriptionOptions(enabled: true),
+            CancellationToken.None);
+
+        var accepted = Assert.IsType<AcceptedResult>(result.Result);
+        var dto = Assert.IsType<CallTranscriptionDto>(accepted.Value);
+        Assert.Equal(CallTranscriptionStatuses.Pending, dto.Status);
+        Assert.Equal(2, dto.AttemptCount);
+        Assert.Null(dto.ErrorMessage);
+        Assert.Null(dto.StartedAt);
+        Assert.Null(dto.CompletedAt);
+    }
+
+    [Fact]
+    public async Task QueueTranscription_AlreadyPending_ReturnsExistingWithoutDuplicate()
+    {
+        await using var dbContext = CreateDbContext();
+        var call = AddCall(dbContext, "Completed");
+        call.RecordingFileName = "call.wav";
+        call.RecordingEndedAt = DateTime.UtcNow;
+        call.Transcription = new CallTranscription
+        {
+            CallId = call.Id,
+            Status = CallTranscriptionStatuses.Pending,
+            Provider = ParakeetTranscriptionProvider.Name
+        };
+        dbContext.CallTranscriptions.Add(call.Transcription);
+        await dbContext.SaveChangesAsync();
+        var controller = new CallsController(dbContext);
+
+        var result = await controller.QueueTranscription(
+            call.Id,
+            TranscriptionOptions(enabled: true),
+            CancellationToken.None);
+
+        Assert.IsType<OkObjectResult>(result.Result);
+        Assert.Equal(1, await dbContext.CallTranscriptions.CountAsync());
+    }
+
+    [Fact]
     public async Task GetRecording_NullFileName_ReturnsNotFound()
     {
         await using var dbContext = CreateDbContext();
@@ -290,6 +444,9 @@ public sealed class CallsControllerTests
         var ok = Assert.IsType<OkObjectResult>(result.Result);
         return Assert.IsType<CallDto>(ok.Value);
     }
+
+    private static IOptions<TranscriptionOptions> TranscriptionOptions(bool enabled) =>
+        Options.Create(new TranscriptionOptions { Enabled = enabled });
 
     private sealed class StubRecordingFileService(RecordingFileResult result)
         : ICallRecordingFileService

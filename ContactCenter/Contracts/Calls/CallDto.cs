@@ -19,5 +19,6 @@ public sealed record CallDto(
     bool HasRecording,
     string? RecordingFileName,
     DateTime? RecordingStartedAt,
-    DateTime? RecordingEndedAt
+    DateTime? RecordingEndedAt,
+    CallTranscriptionDto? Transcription
 );

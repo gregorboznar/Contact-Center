@@ -12,6 +12,26 @@ type CallStatus =
 
 type CallDirection = "Inbound" | "Outbound"
 
+type CallTranscriptionStatus =
+  | "Pending"
+  | "Processing"
+  | "Completed"
+  | "Failed"
+  | "NoAudio"
+
+type CallTranscription = {
+  id: string
+  status: CallTranscriptionStatus
+  text?: string | null
+  provider: string
+  language?: string | null
+  attemptCount: number
+  errorMessage?: string | null
+  createdAt: string
+  startedAt?: string | null
+  completedAt?: string | null
+}
+
 type CallRecord = {
   id: string
   agentExtension: string
@@ -32,10 +52,13 @@ type CallRecord = {
   recordingFileName?: string | null
   recordingStartedAt?: string | null
   recordingEndedAt?: string | null
+  transcription?: CallTranscription | null
 }
 
 export type {
   CallDirection,
   CallRecord,
   CallStatus,
+  CallTranscription,
+  CallTranscriptionStatus,
 }

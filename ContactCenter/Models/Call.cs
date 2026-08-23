@@ -39,4 +39,6 @@ public class Call
     public DateTime? RecordingStartedAt { get; set; }
 
     public DateTime? RecordingEndedAt { get; set; }
+
+    public CallTranscription? Transcription { get; set; }
 }

@@ -127,6 +127,9 @@ function ActiveCallBar({
   onToggleMute,
 }: ActiveCallBarProps) {
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
+  const canManageAudio = call.status === "Connected" || call.status === "OnHold"
+  const isWaitingForConnection =
+    call.status === "Calling" || call.status === "Ringing"
 
   useEffect(() => {
     if (!call.connectedAt) {
@@ -143,7 +146,13 @@ function ActiveCallBar({
     <div className="fixed inset-x-3 bottom-3 z-[90] mx-auto max-w-5xl rounded-2xl border bg-background/95 p-3 shadow-2xl backdrop-blur sm:p-4">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <div className="flex min-w-0 items-center gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+          <span
+            className={`flex size-10 shrink-0 items-center justify-center rounded-full ${
+              isWaitingForConnection || call.status === "OnHold"
+                ? "bg-amber-100 text-amber-700"
+                : "bg-emerald-100 text-emerald-700"
+            }`}
+          >
             <PhoneCallIcon className="size-5" />
           </span>
           <div className="min-w-0">
@@ -154,7 +163,7 @@ function ActiveCallBar({
               <Badge variant="secondary">{call.direction}</Badge>
               <Badge
                 className={
-                  call.status === "OnHold"
+                  isWaitingForConnection || call.status === "OnHold"
                     ? "border-amber-200 bg-amber-50 text-amber-700"
                     : "border-emerald-200 bg-emerald-50 text-emerald-700"
                 }
@@ -172,7 +181,13 @@ function ActiveCallBar({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" size="sm" onClick={onToggleMute}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onToggleMute}
+            disabled={!canManageAudio}
+          >
             {isMuted ? <MicIcon /> : <MicOffIcon />}
             {isMuted ? "Unmute" : "Mute"}
           </Button>
@@ -181,7 +196,7 @@ function ActiveCallBar({
             variant="outline"
             size="sm"
             onClick={onToggleHold}
-            disabled={isHoldPending}
+            disabled={isHoldPending || !canManageAudio}
           >
             {isHoldPending ? (
               <LoaderCircleIcon className="animate-spin" />

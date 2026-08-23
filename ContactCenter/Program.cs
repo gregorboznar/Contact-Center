@@ -19,6 +19,22 @@ builder.Services.Configure<PbxOptions>(
 builder.Services.Configure<YeastarOptions>(
     builder.Configuration.GetSection(YeastarOptions.SectionName)
 );
+builder.Services
+    .AddOptions<TranscriptionOptions>()
+    .Bind(builder.Configuration.GetSection(TranscriptionOptions.SectionName))
+    .Validate(
+        options => options.PollIntervalSeconds > 0,
+        "Transcription:PollIntervalSeconds must be greater than zero.")
+    .Validate(
+        options => options.TimeoutMinutes > 0,
+        "Transcription:TimeoutMinutes must be greater than zero.")
+    .Validate(
+        options => !options.Enabled ||
+            (!string.IsNullOrWhiteSpace(options.PythonPath) &&
+             !string.IsNullOrWhiteSpace(options.ScriptPath) &&
+             !string.IsNullOrWhiteSpace(options.RecordingDirectory)),
+        "Enabled transcription requires PythonPath, ScriptPath, and RecordingDirectory.")
+    .ValidateOnStart();
 
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
@@ -43,7 +59,9 @@ builder.Services.AddScoped<IJwtTokenService, JwtTokenService>();
 builder.Services.AddScoped<IAsteriskAmiService, AsteriskAmiService>();
 builder.Services.AddScoped<AsteriskCallCorrelationService>();
 builder.Services.AddSingleton<ICallRecordingFileService, CallRecordingFileService>();
+builder.Services.AddSingleton<IParakeetTranscriptionService, ParakeetTranscriptionService>();
 builder.Services.AddHostedService<AsteriskAmiEventListenerService>();
+builder.Services.AddHostedService<CallTranscriptionWorker>();
 builder.Services.AddSingleton<YeastarSmsListenerService>();
 builder.Services.AddSingleton<IYeastarSmsCommandSender>(serviceProvider =>
     serviceProvider.GetRequiredService<YeastarSmsListenerService>());
