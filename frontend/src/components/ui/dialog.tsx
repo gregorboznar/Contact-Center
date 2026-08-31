@@ -3,6 +3,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  type MouseEvent,
   type HTMLAttributes,
   type PropsWithChildren,
 } from "react"
@@ -53,6 +54,12 @@ function DialogOverlay({ className, ...props }: HTMLAttributes<HTMLDivElement>) 
 function DialogContent({ children, className, ...props }: HTMLAttributes<HTMLDivElement>) {
   const { dismissible, onOpenChange, open } = useDialog()
 
+  const handleBackdropClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (dismissible && event.target === event.currentTarget) {
+      onOpenChange?.(false)
+    }
+  }
+
   useEffect(() => {
     if (!open) {
       return
@@ -74,8 +81,11 @@ function DialogContent({ children, className, ...props }: HTMLAttributes<HTMLDiv
 
   return createPortal(
     <>
-      <DialogOverlay onClick={() => dismissible && onOpenChange?.(false)} />
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <DialogOverlay />
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        onClick={handleBackdropClick}
+      >
         <div
           className={cn(
             "relative w-full max-w-2xl rounded-2xl border bg-background p-6 shadow-lg sm:p-7",
