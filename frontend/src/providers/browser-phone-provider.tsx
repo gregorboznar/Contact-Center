@@ -492,11 +492,13 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
   }
 
   async function startUa() {
+    const initialStatus = registrationStatusRef.current
+
     if (
       uaRef.current ||
-      registrationStatusRef.current === "Connecting" ||
-      registrationStatusRef.current === "Reconnecting" ||
-      registrationStatusRef.current === "Registered"
+      initialStatus === "Connecting" ||
+      initialStatus === "Reconnecting" ||
+      initialStatus === "Registered"
     ) {
       return
     }
@@ -516,8 +518,8 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
 
     if (
       uaRef.current ||
-      registrationStatusRef.current === "Registered" ||
-      disconnectingRef.current
+      disconnectingRef.current ||
+      registrationStatusRef.current !== "Connecting"
     ) {
       return
     }
