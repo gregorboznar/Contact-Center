@@ -16,9 +16,10 @@ public sealed class CallTranscriptionWorker(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!_options.Enabled)
+        if (!ContactCenterSettingsService.IsTranscriptionInfrastructureConfigured(_options))
         {
-            logger.LogInformation("Call transcription worker is disabled.");
+            logger.LogInformation(
+                "Call transcription worker is disabled because transcription paths are not configured.");
             return;
         }
 
@@ -32,14 +33,19 @@ public sealed class CallTranscriptionWorker(
         {
             try
             {
-                await MarkStaleProcessingFailedAsync(stoppingToken);
-                await QueueOldestMissingAsync(stoppingToken);
+                var settingsEnabled = await IsTranscriptionEnabledAsync(stoppingToken);
 
-                var claimed = await TryClaimNextAsync(stoppingToken);
-
-                if (claimed is not null)
+                if (settingsEnabled)
                 {
-                    await ProcessClaimedAsync(claimed, stoppingToken);
+                    await MarkStaleProcessingFailedAsync(stoppingToken);
+                    await QueueOldestMissingAsync(stoppingToken);
+
+                    var claimed = await TryClaimNextAsync(stoppingToken);
+
+                    if (claimed is not null)
+                    {
+                        await ProcessClaimedAsync(claimed, stoppingToken);
+                    }
                 }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -59,6 +65,15 @@ public sealed class CallTranscriptionWorker(
                 TimeSpan.FromSeconds(Math.Max(1, _options.PollIntervalSeconds)),
                 stoppingToken);
         }
+    }
+
+    private async Task<bool> IsTranscriptionEnabledAsync(CancellationToken cancellationToken)
+    {
+        using var scope = scopeFactory.CreateScope();
+        var settingsService = scope.ServiceProvider
+            .GetRequiredService<IContactCenterSettingsService>();
+        var settings = await settingsService.GetAsync(cancellationToken);
+        return settings.TranscriptionEnabled;
     }
 
     internal async Task QueueOldestMissingAsync(CancellationToken cancellationToken)

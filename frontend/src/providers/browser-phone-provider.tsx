@@ -30,12 +30,14 @@ import {
   type ActiveCallView,
 } from "@/components/calls/global-call-workspace"
 import {
+  buildSipUri,
   isInternalExtension,
   normalizePhoneNumber,
   toAsteriskDialString,
 } from "@/lib/phone-number"
 import { useAuth } from "@/providers/auth-provider"
 import type { CallDirection, CallRecord, CallStatus } from "@/types/calls"
+import type { ContactCenterSettings } from "@/types/settings"
 
 const AUTO_CONNECT_KEY = "browserPhoneAutoConnect"
 
@@ -70,6 +72,7 @@ type BrowserPhoneContextValue = {
   callHistoryRevision: number
   callStatus: BrowserCallStatus
   connect: () => void
+  dialPrefix: string
   disconnect: () => void
   error: string
   hasPersistentCallBar: boolean
@@ -78,6 +81,7 @@ type BrowserPhoneContextValue = {
   isStarting: boolean
   loggingWarning: string
   registrationStatus: RegistrationStatus
+  sipExtension: string
   startCall: (input: string) => Promise<void>
 }
 
@@ -99,11 +103,14 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
   const [loggingWarning, setLoggingWarning] = useState("")
   const [ringtoneBlocked, setRingtoneBlocked] = useState(false)
   const [callHistoryRevision, setCallHistoryRevision] = useState(0)
+  const [sipExtension, setSipExtension] = useState("2001")
+  const [dialPrefix, setDialPrefix] = useState("9")
 
   const activeCallRef = useRef<ActiveCallView | null>(null)
   const audioRef = useRef<HTMLAudioElement | null>(null)
   const answeringIncomingRef = useRef(false)
   const declinedSessionsRef = useRef(new WeakSet<RTCSession>())
+  const dialPrefixRef = useRef("9")
   const disconnectingRef = useRef(false)
   const incomingNotificationRef = useRef<Notification | null>(null)
   const incomingSessionRef = useRef<RTCSession | null>(null)
@@ -113,7 +120,9 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
   const registrationStatusRef = useRef<RegistrationStatus>("Disconnected")
   const ringtoneRef = useRef<HTMLAudioElement | null>(null)
   const sessionMetadataRef = useRef(new WeakMap<RTCSession, SessionMetadata>())
+  const settingsPromiseRef = useRef<Promise<void> | null>(null)
   const sessionRef = useRef<RTCSession | null>(null)
+  const sipExtensionRef = useRef("2001")
   const uaRef = useRef<JsSIP.UA | null>(null)
   const userHangupRef = useRef(false)
 
@@ -148,6 +157,28 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
 
   function shouldAutoConnect() {
     return localStorage.getItem(AUTO_CONNECT_KEY) === "true"
+  }
+
+  async function ensureSettingsLoaded() {
+    if (!settingsPromiseRef.current) {
+      settingsPromiseRef.current = (async () => {
+        try {
+          const { data } = await api.get<ContactCenterSettings>("/admin/settings")
+          sipExtensionRef.current = data.sipExtension
+          dialPrefixRef.current = data.dialPrefix
+          setSipExtension(data.sipExtension)
+          setDialPrefix(data.dialPrefix)
+        } catch (settingsError) {
+          settingsPromiseRef.current = null
+          console.warn(
+            "[BrowserPhone] could not load contact center settings",
+            settingsError,
+          )
+        }
+      })()
+    }
+
+    await settingsPromiseRef.current
   }
 
   function stopRingtone() {
@@ -460,7 +491,7 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
     })
   }
 
-  function startUa() {
+  async function startUa() {
     if (
       uaRef.current ||
       registrationStatusRef.current === "Connecting" ||
@@ -481,16 +512,30 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
     disconnectingRef.current = false
     setPhoneRegistrationStatus("Connecting")
     setError("")
+    await ensureSettingsLoaded()
+
+    if (
+      uaRef.current ||
+      registrationStatusRef.current === "Registered" ||
+      disconnectingRef.current
+    ) {
+      return
+    }
+
+    const extension = sipExtensionRef.current
+    const sipUri = buildSipUri(extension, import.meta.env.VITE_SIP_URI)
+    const wsUrl =
+      import.meta.env.VITE_SIP_WS_URL?.trim() ||
+      "wss://contact-center.glab.si:8089/ws"
+
     JsSIP.debug.enable("JsSIP:*")
 
     try {
-      const socket = new JsSIP.WebSocketInterface(
-        "wss://contact-center.glab.si:8089/ws",
-      )
+      const socket = new JsSIP.WebSocketInterface(wsUrl)
       const ua = new JsSIP.UA({
         sockets: [socket],
-        uri: "sip:2001@contact-center.glab.si",
-        authorization_user: "2001",
+        uri: sipUri,
+        authorization_user: extension,
         password: import.meta.env.VITE_SIP_PASSWORD,
         register: true,
         register_expires: 300,
@@ -569,7 +614,7 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
   function connect() {
     localStorage.setItem(AUTO_CONNECT_KEY, "true")
     void unlockRingtone()
-    startUa()
+    void startUa()
   }
 
   function stopUa(removeAutoConnect: boolean) {
@@ -702,9 +747,14 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
       return
     }
 
+    await ensureSettingsLoaded()
+
     const normalizedPhoneNumber = normalizePhoneNumber(input)
     const internalCall = isInternalExtension(normalizedPhoneNumber)
-    const asteriskDialString = toAsteriskDialString(normalizedPhoneNumber)
+    const asteriskDialString = toAsteriskDialString(
+      normalizedPhoneNumber,
+      dialPrefixRef.current,
+    )
 
     if (!asteriskDialString) {
       setError(
@@ -951,6 +1001,16 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
   }, [isAuthenticated])
 
   useEffect(() => {
+    if (!isAuthenticated) {
+      settingsPromiseRef.current = null
+      return
+    }
+
+    void ensureSettingsLoaded()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAuthenticated])
+
+  useEffect(() => {
     if (isBootstrapping) {
       return
     }
@@ -958,7 +1018,7 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
     queueMicrotask(() => {
       if (isAuthenticated) {
         if (shouldAutoConnect()) {
-          startUa()
+          void startUa()
         }
 
         return
@@ -985,7 +1045,7 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
       const ua = uaRef.current
 
       if (!ua) {
-        startUa()
+        void startUa()
         return
       }
 
@@ -1033,6 +1093,7 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
         callHistoryRevision,
         callStatus,
         connect,
+        dialPrefix,
         disconnect,
         error,
         hasPersistentCallBar,
@@ -1041,6 +1102,7 @@ function BrowserPhoneProvider({ children }: PropsWithChildren) {
         isStarting,
         loggingWarning,
         registrationStatus,
+        sipExtension,
         startCall,
       }}
     >

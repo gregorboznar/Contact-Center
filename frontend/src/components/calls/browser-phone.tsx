@@ -54,6 +54,7 @@ function BrowserPhone() {
   const {
     callStatus,
     connect,
+    dialPrefix,
     disconnect,
     error,
     hasUa,
@@ -61,12 +62,13 @@ function BrowserPhone() {
     isStarting,
     loggingWarning,
     registrationStatus,
+    sipExtension,
     startCall,
   } = useBrowserPhone()
 
   const asteriskDialString = useMemo(
-    () => toAsteriskDialString(normalizePhoneNumber(phoneNumber)),
-    [phoneNumber],
+    () => toAsteriskDialString(normalizePhoneNumber(phoneNumber), dialPrefix),
+    [dialPrefix, phoneNumber],
   )
 
   return (
@@ -76,7 +78,8 @@ function BrowserPhone() {
           <div>
             <CardTitle>Browser phone</CardTitle>
             <CardDescription className="mt-1">
-              Place an internal test or outbound GSM call through extension 2001.
+              Place an internal test or outbound GSM call through extension{" "}
+              {sipExtension}.
             </CardDescription>
           </div>
 

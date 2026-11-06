@@ -172,6 +172,37 @@ namespace ContactCenter.Migrations
                         });
                 });
 
+            modelBuilder.Entity("ContactCenter.Models.ContactCenterSettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("DialPrefix")
+                        .IsRequired()
+                        .HasMaxLength(5)
+                        .HasColumnType("character varying(5)");
+
+                    b.Property<int>("RecordingRetentionDays")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SipExtension")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<bool>("TranscriptionEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("NOW()");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ContactCenterSettings", (string)null);
+                });
+
             modelBuilder.Entity("ContactCenter.Models.InboundSmsMessage", b =>
                 {
                     b.Property<Guid>("Id")

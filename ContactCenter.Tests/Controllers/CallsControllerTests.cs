@@ -19,7 +19,7 @@ public sealed class CallsControllerTests
     public async Task StartLog_ValidOutboundNumber_CreatesCallingRecord()
     {
         await using var dbContext = CreateDbContext();
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext);
 
         var result = await controller.StartLog(
             new StartCallLogRequestDto("069 693-194"),
@@ -38,7 +38,7 @@ public sealed class CallsControllerTests
     public async Task StartIncomingLog_ValidCaller_CreatesRingingRecord()
     {
         await using var dbContext = CreateDbContext();
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext);
 
         var result = await controller.StartIncomingLog(
             new StartIncomingCallLogRequestDto("+38669693194"),
@@ -58,7 +58,7 @@ public sealed class CallsControllerTests
     {
         await using var dbContext = CreateDbContext();
         var call = AddCall(dbContext, "Ringing");
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext);
 
         var connected = GetOkDto(await controller.UpdateStatus(
             call.Id,
@@ -99,7 +99,7 @@ public sealed class CallsControllerTests
     {
         await using var dbContext = CreateDbContext();
         var call = AddCall(dbContext, "Calling");
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext);
 
         var dto = GetOkDto(await controller.UpdateStatus(
             call.Id,
@@ -115,7 +115,7 @@ public sealed class CallsControllerTests
     {
         await using var dbContext = CreateDbContext();
         var call = AddCall(dbContext, "Completed");
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext);
 
         var result = await controller.UpdateStatus(
             call.Id,
@@ -130,7 +130,7 @@ public sealed class CallsControllerTests
     {
         await using var dbContext = CreateDbContext();
         var call = AddCall(dbContext, "Connected", answeredAt: DateTime.UtcNow.AddSeconds(-12));
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext);
 
         var result = await controller.SaveWrapUp(
             call.Id,
@@ -150,7 +150,7 @@ public sealed class CallsControllerTests
     {
         await using var dbContext = CreateDbContext();
         var call = AddCall(dbContext, "Connected", answeredAt: DateTime.UtcNow);
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext);
 
         var result = await controller.SaveWrapUp(
             call.Id,
@@ -167,7 +167,7 @@ public sealed class CallsControllerTests
         await using var dbContext = CreateDbContext();
         var answeredAt = DateTime.UtcNow.AddSeconds(-65);
         AddCall(dbContext, "Completed", answeredAt, answeredAt.AddSeconds(65));
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext);
 
         var result = await controller.GetCalls(CancellationToken.None);
         var ok = Assert.IsType<OkObjectResult>(result.Result);
@@ -185,7 +185,7 @@ public sealed class CallsControllerTests
         call.RecordingStartedAt = DateTime.UtcNow.AddMinutes(-1);
         call.RecordingEndedAt = DateTime.UtcNow;
         await dbContext.SaveChangesAsync();
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext);
 
         var result = await controller.GetCalls(CancellationToken.None);
         var ok = Assert.IsType<OkObjectResult>(result.Result);
@@ -204,7 +204,7 @@ public sealed class CallsControllerTests
         var call = AddCall(dbContext, "Completed");
         call.RecordingFileName = "../secret.wav";
         await dbContext.SaveChangesAsync();
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext);
 
         var result = await controller.GetCalls(CancellationToken.None);
         var ok = Assert.IsType<OkObjectResult>(result.Result);
@@ -228,7 +228,7 @@ public sealed class CallsControllerTests
             AttemptCount = 1
         });
         await dbContext.SaveChangesAsync();
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext);
 
         var result = await controller.GetCalls(CancellationToken.None);
         var ok = Assert.IsType<OkObjectResult>(result.Result);
@@ -244,7 +244,7 @@ public sealed class CallsControllerTests
     {
         await using var dbContext = CreateDbContext();
         var call = AddCall(dbContext, "Completed");
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext);
 
         var result = await controller.GetTranscription(call.Id, CancellationToken.None);
 
@@ -256,7 +256,7 @@ public sealed class CallsControllerTests
     {
         await using var dbContext = CreateDbContext();
         var call = AddCall(dbContext, "Completed");
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext);
 
         var result = await controller.QueueTranscription(
             call.Id,
@@ -272,7 +272,7 @@ public sealed class CallsControllerTests
     {
         await using var dbContext = CreateDbContext();
         var call = AddCall(dbContext, "Completed");
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext, transcriptionEnabled: true);
 
         var result = await controller.QueueTranscription(
             call.Id,
@@ -290,7 +290,7 @@ public sealed class CallsControllerTests
         call.RecordingFileName = "call.wav";
         call.RecordingEndedAt = DateTime.UtcNow;
         await dbContext.SaveChangesAsync();
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext, transcriptionEnabled: true);
 
         var result = await controller.QueueTranscription(
             call.Id,
@@ -323,7 +323,7 @@ public sealed class CallsControllerTests
         };
         dbContext.CallTranscriptions.Add(call.Transcription);
         await dbContext.SaveChangesAsync();
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext, transcriptionEnabled: true);
 
         var result = await controller.QueueTranscription(
             call.Id,
@@ -354,7 +354,7 @@ public sealed class CallsControllerTests
         };
         dbContext.CallTranscriptions.Add(call.Transcription);
         await dbContext.SaveChangesAsync();
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext, transcriptionEnabled: true);
 
         var result = await controller.QueueTranscription(
             call.Id,
@@ -370,7 +370,7 @@ public sealed class CallsControllerTests
     {
         await using var dbContext = CreateDbContext();
         var call = AddCall(dbContext, "Completed");
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext);
 
         var result = await controller.GetRecording(
             call.Id,
@@ -389,7 +389,7 @@ public sealed class CallsControllerTests
         var call = AddCall(dbContext, "Completed");
         call.RecordingFileName = "1787084629.36.wav";
         await dbContext.SaveChangesAsync();
-        var controller = new CallsController(dbContext);
+        var controller = CreateController(dbContext);
         var stream = new MemoryStream([1, 2, 3]);
 
         var result = await controller.GetRecording(
@@ -407,12 +407,59 @@ public sealed class CallsControllerTests
         await stream.DisposeAsync();
     }
 
+    private static CallsController CreateController(
+        AppDbContext dbContext,
+        bool transcriptionEnabled = false) =>
+        new(dbContext, new StubContactCenterSettingsService(transcriptionEnabled));
+
     private static AppDbContext CreateDbContext()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
         return new AppDbContext(options);
+    }
+
+    private sealed class StubContactCenterSettingsService(bool transcriptionEnabled = false)
+        : IContactCenterSettingsService
+    {
+        private ContactCenterSettings _settings =
+            ContactCenterSettingsService.CreateDefaults(transcriptionEnabled);
+
+        public Task<ContactCenterSettings> GetAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(Clone(_settings));
+
+        public Task<ContactCenterSettings> UpdateAsync(
+            string sipExtension,
+            string dialPrefix,
+            int recordingRetentionDays,
+            bool transcriptionEnabled,
+            CancellationToken cancellationToken = default)
+        {
+            _settings = new ContactCenterSettings
+            {
+                Id = ContactCenterSettingsService.SingletonId,
+                SipExtension = sipExtension,
+                DialPrefix = dialPrefix,
+                RecordingRetentionDays = recordingRetentionDays,
+                TranscriptionEnabled = transcriptionEnabled,
+                UpdatedAt = DateTime.UtcNow
+            };
+
+            return Task.FromResult(Clone(_settings));
+        }
+
+        private static ContactCenterSettings Clone(ContactCenterSettings settings) =>
+            new()
+            {
+                Id = settings.Id,
+                SipExtension = settings.SipExtension,
+                DialPrefix = settings.DialPrefix,
+                RecordingRetentionDays = settings.RecordingRetentionDays,
+                TranscriptionEnabled = settings.TranscriptionEnabled,
+                UpdatedAt = settings.UpdatedAt
+            };
     }
 
     private static Call AddCall(

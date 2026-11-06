@@ -14,12 +14,12 @@ namespace ContactCenter.Controllers;
 [ApiController]
 [Route("api/calls")]
 [Authorize]
-public sealed class CallsController(AppDbContext dbContext) : ControllerBase
+public sealed class CallsController(
+    AppDbContext dbContext,
+    IContactCenterSettingsService settingsService) : ControllerBase
 {
-    private const string BrowserExtension = "2001";
     private const string OutboundDirection = "Outbound";
     private const string InboundDirection = "Inbound";
-    private const string DialPrefix = "9";
     private const int MaximumErrorMessageLength = 2000;
     private const int MaximumNotesLength = 4000;
     private const int MaximumPhoneNumberLength = 50;
@@ -109,7 +109,10 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
         [FromServices] IOptions<TranscriptionOptions> options,
         CancellationToken cancellationToken)
     {
-        if (!options.Value.Enabled)
+        var settings = await settingsService.GetAsync(cancellationToken);
+
+        if (!settings.TranscriptionEnabled ||
+            !ContactCenterSettingsService.IsTranscriptionInfrastructureConfigured(options.Value))
         {
             return StatusCode(
                 StatusCodes.Status503ServiceUnavailable,
@@ -245,12 +248,13 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
             return ValidationProblem(ModelState);
         }
 
+        var settings = await settingsService.GetAsync(cancellationToken);
         var now = DateTime.UtcNow;
         var call = new Call
         {
-            AgentExtension = BrowserExtension,
+            AgentExtension = settings.SipExtension,
             PhoneNumber = phoneNumber,
-            DialedNumber = $"{DialPrefix}{phoneNumber}",
+            DialedNumber = $"{settings.DialPrefix}{phoneNumber}",
             Direction = OutboundDirection,
             Status = "Calling",
             CreatedAt = now,
@@ -280,12 +284,13 @@ public sealed class CallsController(AppDbContext dbContext) : ControllerBase
             return ValidationProblem(ModelState);
         }
 
+        var settings = await settingsService.GetAsync(cancellationToken);
         var now = DateTime.UtcNow;
         var call = new Call
         {
-            AgentExtension = BrowserExtension,
+            AgentExtension = settings.SipExtension,
             PhoneNumber = phoneNumber,
-            DialedNumber = BrowserExtension,
+            DialedNumber = settings.SipExtension,
             Direction = InboundDirection,
             Status = "Ringing",
             CreatedAt = now,

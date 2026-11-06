@@ -4,6 +4,7 @@ import { AdminShell } from "@/components/admin/admin-shell"
 import { Toaster } from "@/components/ui/sonner"
 import { AdminCallPage } from "@/pages/admin-call-page"
 import { AdminDashboardPage } from "@/pages/admin-dashboard-page"
+import { AdminSettingsPage } from "@/pages/admin-settings-page"
 import { AdminSmsPage } from "@/pages/admin-sms-page"
 import { AdminUsersPage } from "@/pages/admin-users-page"
 import { LandingPage } from "@/pages/landing-page"
@@ -26,6 +27,7 @@ function App() {
               <Route path="users" element={<AdminUsersPage />} />
               <Route path="call" element={<AdminCallPage />} />
               <Route path="sms" element={<AdminSmsPage />} />
+              <Route path="settings" element={<AdminSettingsPage />} />
             </Route>
           </Route>
 

@@ -163,7 +163,36 @@ public sealed class AsteriskCallCorrelationServiceTests
     }
 
     private static AsteriskCallCorrelationService CreateService(AppDbContext dbContext) =>
-        new(dbContext, NullLogger<AsteriskCallCorrelationService>.Instance);
+        new(
+            dbContext,
+            new StubContactCenterSettingsService(),
+            NullLogger<AsteriskCallCorrelationService>.Instance);
+
+    private sealed class StubContactCenterSettingsService : IContactCenterSettingsService
+    {
+        private readonly ContactCenterSettings _settings =
+            ContactCenterSettingsService.CreateDefaults();
+
+        public Task<ContactCenterSettings> GetAsync(
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new ContactCenterSettings
+            {
+                Id = _settings.Id,
+                SipExtension = _settings.SipExtension,
+                DialPrefix = _settings.DialPrefix,
+                RecordingRetentionDays = _settings.RecordingRetentionDays,
+                TranscriptionEnabled = _settings.TranscriptionEnabled,
+                UpdatedAt = _settings.UpdatedAt
+            });
+
+        public Task<ContactCenterSettings> UpdateAsync(
+            string sipExtension,
+            string dialPrefix,
+            int recordingRetentionDays,
+            bool transcriptionEnabled,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
 
     private static AppDbContext CreateDbContext()
     {

@@ -13,10 +13,9 @@ public enum AmiCorrelationResult
 
 public sealed class AsteriskCallCorrelationService(
     AppDbContext dbContext,
+    IContactCenterSettingsService settingsService,
     ILogger<AsteriskCallCorrelationService> logger)
 {
-    private const string AgentExtension = "2001";
-
     private static readonly string[] OutboundPhoneFields =
     [
         "Exten",
@@ -43,6 +42,9 @@ public sealed class AsteriskCallCorrelationService(
             return AmiCorrelationResult.Ignored;
         }
 
+        var settings = await settingsService.GetAsync(cancellationToken);
+        var agentExtension = settings.SipExtension;
+
         var asteriskId = GetPreferredAsteriskId(message);
 
         if (!IsSafeAsteriskId(asteriskId))
@@ -63,7 +65,7 @@ public sealed class AsteriskCallCorrelationService(
             return AmiCorrelationResult.Correlated;
         }
 
-        var candidateDirections = GetCandidateDirections(message);
+        var candidateDirections = GetCandidateDirections(message, agentExtension);
 
         if (candidateDirections.Count == 0)
         {
@@ -85,7 +87,7 @@ public sealed class AsteriskCallCorrelationService(
         var activeCalls = await dbContext.Calls
             .Where(call =>
                 call.AsteriskUniqueId == null &&
-                call.AgentExtension == AgentExtension &&
+                call.AgentExtension == agentExtension &&
                 (call.Status == "Pending" ||
                  call.Status == "Calling" ||
                  call.Status == "Ringing" ||
@@ -108,7 +110,7 @@ public sealed class AsteriskCallCorrelationService(
                     "AMI {EventName} correlation pending. AsteriskId: {AsteriskId}, AgentExtension: {AgentExtension}, Phone: {MaskedPhone}",
                     eventName,
                     asteriskId,
-                    AgentExtension,
+                    agentExtension,
                     MaskPhone(phoneNumbersByDirection.Values.SelectMany(numbers => numbers).FirstOrDefault()));
             }
 
@@ -235,22 +237,24 @@ public sealed class AsteriskCallCorrelationService(
                (dialedNumber is not null && eventPhoneNumbers.Contains(dialedNumber));
     }
 
-    private static HashSet<string> GetCandidateDirections(AmiMessage message)
+    private static HashSet<string> GetCandidateDirections(
+        AmiMessage message,
+        string agentExtension)
     {
         var directions = new HashSet<string>(StringComparer.Ordinal);
 
-        if (MentionsAgentExtension(message["Channel"]) ||
-            MentionsAgentExtension(message["CallerIDNum"]))
+        if (MentionsAgentExtension(message["Channel"], agentExtension) ||
+            MentionsAgentExtension(message["CallerIDNum"], agentExtension))
         {
             directions.Add("Outbound");
         }
 
-        if (MentionsAgentExtension(message["DestChannel"]) ||
-            MentionsAgentExtension(message["DestCallerIDNum"]) ||
-            MentionsAgentExtension(message["DestConnectedLineNum"]) ||
-            MentionsAgentExtension(message["DestExten"]) ||
-            MentionsAgentExtension(message["DialString"]) ||
-            MentionsAgentExtension(message["Exten"]))
+        if (MentionsAgentExtension(message["DestChannel"], agentExtension) ||
+            MentionsAgentExtension(message["DestCallerIDNum"], agentExtension) ||
+            MentionsAgentExtension(message["DestConnectedLineNum"], agentExtension) ||
+            MentionsAgentExtension(message["DestExten"], agentExtension) ||
+            MentionsAgentExtension(message["DialString"], agentExtension) ||
+            MentionsAgentExtension(message["Exten"], agentExtension))
         {
             directions.Add("Inbound");
         }
@@ -273,20 +277,20 @@ public sealed class AsteriskCallCorrelationService(
             .ToHashSet(StringComparer.Ordinal);
     }
 
-    private static bool MentionsAgentExtension(string? value)
+    private static bool MentionsAgentExtension(string? value, string agentExtension)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
             return false;
         }
 
-        if (string.Equals(value.Trim(), AgentExtension, StringComparison.Ordinal))
+        if (string.Equals(value.Trim(), agentExtension, StringComparison.Ordinal))
         {
             return true;
         }
 
         var tokens = value.Split(['/', '-', '@', ';', ':'], StringSplitOptions.RemoveEmptyEntries);
-        return tokens.Any(token => string.Equals(token, AgentExtension, StringComparison.Ordinal));
+        return tokens.Any(token => string.Equals(token, agentExtension, StringComparison.Ordinal));
     }
 
     private static string? FirstNotBlank(params string?[] values) =>

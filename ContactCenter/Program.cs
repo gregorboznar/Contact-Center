@@ -55,7 +55,9 @@ builder.Services
     .AddSignInManager()
     .AddDefaultTokenProviders();
 
+builder.Services.AddMemoryCache();
 builder.Services.AddScoped<IJwtTokenService, JwtTokenService>();
+builder.Services.AddScoped<IContactCenterSettingsService, ContactCenterSettingsService>();
 builder.Services.AddScoped<IAsteriskAmiService, AsteriskAmiService>();
 builder.Services.AddScoped<AsteriskCallCorrelationService>();
 builder.Services.AddSingleton<ICallRecordingFileService, CallRecordingFileService>();
@@ -168,8 +170,27 @@ app.UseAuthorization();
 app.MapControllers();
 
 await SeedIdentityAsync(app);
+await SeedContactCenterSettingsAsync(app);
 
 app.Run();
+
+static async Task SeedContactCenterSettingsAsync(WebApplication app)
+{
+    using var scope = app.Services.CreateScope();
+    var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    var transcriptionOptions = scope.ServiceProvider
+        .GetRequiredService<IOptions<TranscriptionOptions>>()
+        .Value;
+
+    if (await dbContext.ContactCenterSettings.AnyAsync())
+    {
+        return;
+    }
+
+    dbContext.ContactCenterSettings.Add(
+        ContactCenterSettingsService.CreateDefaults(transcriptionOptions.Enabled));
+    await dbContext.SaveChangesAsync();
+}
 
 static async Task SeedIdentityAsync(WebApplication app)
 {

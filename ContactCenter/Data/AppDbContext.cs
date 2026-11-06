@@ -18,9 +18,38 @@ public class AppDbContext(DbContextOptions<AppDbContext> options)
 
     public DbSet<InboundSmsMessage> InboundSmsMessages => Set<InboundSmsMessage>();
 
+    public DbSet<ContactCenterSettings> ContactCenterSettings => Set<ContactCenterSettings>();
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+
+        builder.Entity<ContactCenterSettings>(entity =>
+        {
+            entity.ToTable("ContactCenterSettings");
+
+            entity.HasKey(settings => settings.Id);
+
+            entity.Property(settings => settings.Id)
+                .ValueGeneratedNever();
+
+            entity.Property(settings => settings.SipExtension)
+                .HasMaxLength(20)
+                .IsRequired();
+
+            entity.Property(settings => settings.DialPrefix)
+                .HasMaxLength(5)
+                .IsRequired();
+
+            entity.Property(settings => settings.RecordingRetentionDays)
+                .IsRequired();
+
+            entity.Property(settings => settings.TranscriptionEnabled)
+                .IsRequired();
+
+            entity.Property(settings => settings.UpdatedAt)
+                .HasDefaultValueSql("NOW()");
+        });
 
         builder.Entity<RefreshToken>(entity =>
         {
